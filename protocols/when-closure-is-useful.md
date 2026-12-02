@@ -1,15 +1,20 @@
 # When is CLOSURE still useful?
 
 2026-11-24. Written after the single-peak ceiling and the per-sample shape
-numbers were added (see `protocols/horns-and-shapes.qmd`). The question: now
-that some shape conclusions follow from the reported statistics alone, what is CLOSURE's
-exhaustive listing of datasets still needed for?
+numbers were added (see `protocols/horns-and-shapes.qmd`). Updated on
+2026-12-02 for two further bounds of the paper on SD bounds under unimodality
+(Lukas Jung, in preparation): a lower limit for the counts at the ends of the
+scale and an upper limit for the height of the peak. The question: now that
+some shape conclusions follow from the reported statistics alone, what is
+CLOSURE's exhaustive listing of datasets still needed for?
 
 ## Short answer
 
 CLOSURE moves from being the method to being the exact tool for close looks.
-Screening should rely on faster checks. CLOSURE remains the only way to make
-exact statements about the counts themselves, to show the datasets a set of
+Screening should rely on faster checks. The reported statistics alone now
+give limits for the counts at the ends and for the height of the peak of
+single-peaked samples, but CLOSURE remains the only way to make exact
+statements about the counts themselves, to show the datasets a set of
 statistics allows, and to check new analytic bounds.
 
 ## What else can now answer CLOSURE's questions
@@ -19,8 +24,9 @@ statistics allows, and to check new analytic bounds.
 | Do the reported statistics fit together at all? | `closure_count` exactly, by dynamic programming, without listing datasets. GRIM, GRIMMER and BRIMMER are quicker screens, but they test necessary conditions only |
 | Could the data have been strictly single-peaked? | Often the reported mean and SD alone: `beyond_single_peak`. Otherwise CLOSURE's `deficit_min` |
 | Must the data have had several peaks? | Almost always the reported statistics alone (see the sweep). Otherwise CLOSURE |
-| Could it have been a bell rather than a floor or ceiling effect? Flat? | CLOSURE, with `edge_drop_*`, `bar_gap_*` and the band queries |
-| What must the counts have been? ("at least 12 people answered 1"; "if it was a bell, the count at 4 was 18 to 25") | CLOSURE only: `modality_counts` and `modality_shapes` |
+| Could it have been a bell rather than a floor or ceiling effect? | For strictly single-peaked samples, an upper limit for `edge_drop` from the reported SD, with or without the mean (strait's `peak_height_max_unimodal()`). Exactly, and at a cutoff: CLOSURE, with `edge_drop_*` and the band queries |
+| Could it have been flat? | CLOSURE, with `bar_gap_*` |
+| What must the counts have been? ("at least 12 people answered 1"; "if it was a bell, the count at 4 was 18 to 25") | For single-peaked samples, a lower limit for the larger of the two counts at the ends, from the reported SD, with or without the mean (strait's `limit_count_min_unimodal()`). Exact ranges for every value: `closure_count_details` over all and over single-peaked samples, CLOSURE's `modality_counts` and `modality_shapes` within the other shape classes |
 | What do the datasets look like? | CLOSURE (all of them); SPRITE (examples, at any n) |
 
 ## The sweep
@@ -33,7 +39,8 @@ reaches, at every cutoff in the default band, and whether checks that use only
 the reported statistics reach them too: the mean-free single-peak ceiling, and
 `beyond_single_peak`, which uses the largest SD of a single-peaked
 histogram of the actual $n$ values at every admissible mean, computed exactly
-(tides_article, Appendix L). "Middle third" means a mean in the middle third
+(the paper on SD bounds under unimodality; Appendix L of tides_article).
+"Middle third" means a mean in the middle third
 of the scale, where a floor or ceiling effect is not obvious from the mean.
 
 | | 1–5, n = 20 | 1–5, n = 50 | 1–7, n = 30 |
@@ -70,13 +77,21 @@ How to read it:
   a floor or ceiling effect is visible from the mean itself, or a flagged SD.
   With the mean in the middle third and no flag, they are 1–6% of cases.
   These verdicts are taken at the cutoff, so read them with `edge_drop_*` and
-  `second_peak_*` rather than on their own.
+  `second_peak_*` rather than on their own. The upper limit for `edge_drop`
+  from the reported statistics is not in the sweep: it concerns strictly
+  single-peaked samples, whereas CLOSURE's verdict covers every sample with
+  one mode at the cutoff, small dips included, so the two do not count the
+  same thing.
 - **At typical SDs with a central mean, samples of every shape fit.** There is
   nothing to infer, and no method could do better.
 
 Caveats: the grid is not a sample of published statistics, the scales are
 two, and the sample sizes small. The pattern is clear enough to act on, but
-its proportions should not be quoted as rates in the literature.
+its proportions should not be quoted as rates in the literature. And every
+verdict here concerns the sample, not the population: samples from a flat
+population often have dips by chance, and on 1–5 the share of them that
+is flagged falls towards about 28 per cent as n grows, not towards 0 (the
+paper on SD bounds under unimodality computes this limit).
 
 ## What only CLOSURE gives
 
@@ -84,8 +99,15 @@ its proportions should not be quoted as rates in the literature.
    ranges across all datasets (`modality_counts`), and within each shape class
    (`modality_shapes`): "every dataset has at least 12 responses of 1", "if
    the data was a bell, the count at 4 was between 18 and 25". These are often
-   the most persuasive findings in an assessment, and no formula gives them
-   yet.
+   the most persuasive findings in an assessment. Formulas now give two
+   limits of this kind for single-peaked samples, from the reported
+   statistics alone: at least so many answers at one end, and a peak at most
+   so far above it (`edge_drop`). For 30 responses on 1–5 with the mean 3 and
+   an SD reported as 1.29, every single-peaked sample has at least five 1s or
+   at least five 5s, and an `edge_drop` of at most 6. But they are limits for
+   one shape class, not ranges: the samples reach an `edge_drop` of 5, not 6.
+   The exact ranges, for every value and over all samples, remain
+   CLOSURE's.
 2. **The datasets themselves.** Showing an author, editor or reader the
    complete set of datasets their statistics allow, or its medoid and its
    extremes, carries more weight than a bound.
@@ -113,7 +135,11 @@ its proportions should not be quoted as rates in the literature.
    `closure_count`, which is exact. If no dataset exists, that is the
    finding; there is no shape to infer.
 2. Shape from the reported statistics alone: `beyond_single_peak`. If set,
-   the data was not single-peaked, for any n and with either technique.
+   the data was not single-peaked, for any n and with either technique. If
+   not, strait's `limit_count_min_unimodal()` and
+   `peak_height_max_unimodal()` say how many answers a single-peaked sample
+   must have at one end and how high its peak can be at most, which shows
+   how far the statistics lie from a bell.
 3. If questions remain and n is moderate: CLOSURE, for exact statements about
    shapes and counts, with the numbers behind each verdict (`bar_gap_*`,
    `second_peak_*`, `edge_drop_*`), and for figures.
@@ -128,6 +154,10 @@ its proportions should not be quoted as rates in the literature.
   gives per-value count ranges and the existence of a single-peaked dataset
   exactly, without listing datasets. Count ranges within the other shape
   classes still need CLOSURE.
+- **Open: the limits for the ends and the peak in closure-core.** Both are
+  closed forms in the reported statistics, so `metrics_horns` could report
+  them next to `beyond_single_peak`, for SPRITE and at any n. strait has
+  them on development branches.
 
 ## Reproduce
 
