@@ -971,4 +971,5 @@ CLOSURE adds only which values inside that interval whole counts can reach.
 The horns index earns its place in the first row: a cheap, cutoff-free,
 search-free check that turns "the SD is large" into "the data cannot have had
 a single peak". The mean-free line is the ceiling $(2k-1)^2/(9(k-1)^2)$; the
-flag uses the lower line at the reported mean, $B_\mu$.
+flag uses the lower line at the actual $n$ and every admissible mean,
+computed exactly, and $B_\mu$ only for designs too large to compute.
