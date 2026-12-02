@@ -930,6 +930,28 @@ $B_\mu$ over the mean, so it is implicit in their Corollary 4.1.2. The new
 parts are the statement without side conditions, its proof, and its use as a
 shape inference.
 
+**The paper on SD bounds under unimodality (Lukas Jung, in preparation).**
+It proves $B_\mu$ without side conditions, the mean-free ceiling and their
+equality cases in the form above, the exact maximum for a given $n$ and mean
+that the flag uses, and further bounds for statistics below the ceiling.
+This document keeps its own proofs until the paper can be cited. Two of
+the further bounds concern the shape verdicts. The first is a lower limit
+for the larger of the counts at the two ends. The second bounds the variance of a
+single-peaked distribution by the height of its peak, the largest proportion
+minus the larger proportion at an end, if the largest proportion lies
+inside the scale. For a strictly single-peaked sample, this height in
+observations is `edge_drop`: the lowest bar on each side of the summit is the
+bar at that end, so $\text{edge\_drop} = \max_i c_i - \max\{c_0, c_m\}$,
+and 0 if a tallest bar sits at an end. Read backwards, the bound turns the
+reported SD, and the mean if it is used, into an upper limit for `edge_drop`
+of every strictly single-peaked sample. For 30 responses on 1–5 with the
+mean 3 and an SD reported as 1.29, the limit is 6 (the samples reach 5), and
+from the SD alone it is 9 (the samples reach 8). Above a population SD of
+$\sqrt{73}/6 \approx 1.42$ on 1–5, no strictly single-peaked sample has its
+tallest bar inside the scale. The R package strait computes the limit with
+`peak_height_max_unimodal()` and the lower limit for the ends with
+`limit_count_min_unimodal()` (both on development branches).
+
 **unsum.** unsum's `horns()` documentation says that only CLOSURE gives
 certainty about the possible samples' horns indices, because SPRITE is not
 exhaustive. As @sec-pinned shows, the reported SD fixes the interval of
@@ -942,7 +964,7 @@ CLOSURE adds only which values inside that interval whole counts can reach.
 |---|---|---|
 | Could the data have been strictly single-peaked? | No, if `beyond_single_peak` (from the reported mean and SD, any $n$, CLOSURE or SPRITE) | `deficit_min > 0` in an exhaustive CLOSURE run says no, at this mean |
 | How clearly does a second peak stand out, at least? | — | `second_peak_min` |
-| Could the data have been a bell rather than a floor or ceiling effect? | — | `edge_drop_*`, and the band queries |
+| Could the data have been a bell rather than a floor or ceiling effect? | For strictly single-peaked samples, an upper limit for `edge_drop` (see @sec-related) | `edge_drop_*`, and the band queries |
 | Could it have been flat? | — | `bar_gap_*` |
 | How spread out was it? | the horns index, from the reported SD | the same number again, for every sample |
 
