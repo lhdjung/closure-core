@@ -18,13 +18,30 @@ execute:
   reported SD fixes the variance, so every sample that matches the reported
   statistics has the same horns index, up to the SD's rounding. Its mean,
   median, minimum and maximum over the samples restate the reported SD.
-- **The horns index of a uniform histogram depends only on the number of
-  scale values $k$:** $(k+1)/(3(k-1))$, so 0.5 on a 1–5 scale. It is not the
-  line between single-peaked and not.
-- **There is such a line, and it is exact.** No single-peaked histogram on $k$
-  evenly spaced values has a horns index above
+- **The line between single-peaked and not, at a given mean.** On $k$
+  evenly spaced values, let $D \ge 0$ be the distance of the mean from the
+  midpoint of the scale, in grid steps (in scale points for a single item).
+  No single-peaked histogram has a horns index above
   $$
-  \frac{(2k-1)^2}{9(k-1)^2},
+  h_{\max}(D) = \frac{k+1}{3(k-1)}
+    + \frac{4D}{(k-1)^2}\left(\frac{k-2}{3} - D\right),
+  $$
+  and the line is sharp at every mean when the proportions are free. A
+  sample's horns index, which the reported SD fixes, should be compared with
+  this line: above it, the data had a dip somewhere.
+- **The uniform value is this line at three means, not one.** The first term,
+  $h_u = (k+1)/(3(k-1))$, is the horns index of the uniform histogram (0.5 on
+  1–5). The line equals it at the midpoint ($D = 0$) and at
+  $D = (k-2)/3$: on 1–5, at the means 2, 3 and 4. Between these means
+  the line is higher, so a horns index above $h_u$ does not rule out a single
+  peak: the floor effect $(40, 15, 15, 15, 15)$ has mean 2.5 and horns
+  0.5625. Nearer the ends the line is lower, so a horns index below $h_u$ can
+  rule one out: on 1–5 with $n = 50$, mean 1.5 and SD 1.2 give horns 0.353,
+  and every sample has a dip.
+- **The highest line, over all means, is the single-peak ceiling.** At
+  $D = (k-2)/6$ the line reaches
+  $$
+  h_{\max} = \frac{(2k-1)^2}{9(k-1)^2},
   $$
   which is 0.5625 on 5 values and 0.52 on 7, and falls towards $4/9$ on long
   scales. A floor or ceiling effect reaches it. In scale points: no
@@ -37,15 +54,14 @@ execute:
   flag also works for SPRITE and for truncated runs. Neither of those can rule
   out a shape by itself, because neither sees every sample. The flag is set
   only when samples were found: without any, there is no shape to infer.
-- **At a given mean the line is lower.** Navard, Seaman and Young (1993)
-  give it, $B_\mu$, but prove it only under side conditions. This document
-  proves it for every single-peaked distribution and every mean; its maximum
-  over the mean is the ceiling above. closure-core's flag uses a sharper
-  line at every mean the rounding allows: the largest SD of a single-peaked
-  histogram of the actual $n$ values, computed exactly, with $B_\mu$ only
-  for designs too large to compute.
-- **It only works in one direction.** A high horns index rules out a single
-  peak; a low one rules out nothing.
+- **The line at a given mean is Navard, Seaman and Young's (1993) $B_\mu$,**
+  in horns units. They prove it only under side conditions; this document
+  proves it for every single-peaked distribution and every mean.
+  closure-core's flag uses a sharper line at every mean the rounding allows:
+  the largest SD of a single-peaked histogram of the actual $n$ values,
+  computed exactly, with $B_\mu$ only for designs too large to compute.
+- **It only works in one direction.** A horns index above the line at the
+  mean rules out a single peak; one below it rules out nothing.
 - **Each shape verdict now comes with the number it rests on:** `bar_gap_*`
   for flat, `second_peak_*` for multimodal, and `edge_drop_*` for bell versus
   floor or ceiling effect. Each number is exactly the cutoff at which the
@@ -136,28 +152,55 @@ The code below defines the helpers the checks in this document use.
 
 ```{r}
 #| label: helpers
-# Every vector of n counts over k values, one per row.
+#| message: false
+
+library(dplyr)
+library(purrr)
+library(strait)
+library(tibble)
+library(tidyr)
+
+# The checks below compare values such as 0.5625 to four decimals.
+options(pillar.sigfig = 5)
+
+# Rounding noise in sums of a few hundred doubles stays far below this.
+TOLERANCE <- 1e-9
+
+# Every vector of n counts over k values, as the rows of a matrix.
 compositions <- function(n, k) {
-  if (k == 1) return(matrix(n, 1, 1))
-  do.call(rbind, lapply(0:n, function(c) cbind(c, compositions(n - c, k - 1))))
+  if (k == 1) {
+    return(matrix(n))
+  }
+
+  0:n |>
+    map(\(first) cbind(first, compositions(n - first, k - 1))) |>
+    do.call(what = rbind)
 }
 
-# Population variance in grid steps, and the horns index.
-pop_var <- function(x) {
-  p <- x / sum(x); pos <- seq_along(x) - 1
-  mu <- sum(p * pos)
-  sum(p * (pos - mu)^2)
-}
-horns <- function(x) pop_var(x) / ((length(x) - 1)^2 / 4)
+# In grid steps; the horns index is the same in scale points.
+var_population <- function(counts) {
+  p <- counts / sum(counts)
+  positions <- seq_along(counts) - 1
+  mu <- sum(p * positions)
 
-# Rises, then falls: no dip anywhere. Ties are allowed, so flat counts.
-single_peaked <- function(x) {
-  d <- sign(diff(x)); d <- d[d != 0]
-  !any(head(d, -1) < 0 & tail(d, -1) > 0)
+  sum(p * (positions - mu)^2)
 }
 
-ceiling_horns <- function(k) (2 * k - 1)^2 / (9 * (k - 1)^2)
-uniform_horns <- function(k) (k + 1) / (3 * (k - 1))
+horns <- function(counts) {
+  var_population(counts) / ((length(counts) - 1)^2 / 4)
+}
+
+# Ties are dropped before looking for a fall followed by a rise, so
+# plateaus and a flat histogram count as single-peaked.
+is_single_peaked <- function(counts) {
+  steps <- sign(diff(counts))
+  steps <- steps[steps != 0]
+
+  !any(head(steps, -1) < 0 & tail(steps, -1) > 0)
+}
+
+horns_ceiling <- function(k) (2 * k - 1)^2 / (9 * (k - 1)^2)
+horns_uniform <- function(k) (k + 1) / (3 * (k - 1))
 ```
 
 ## Why pooling horns across samples adds nothing {#sec-pinned}
@@ -172,12 +215,14 @@ an interval fixed before any search. Its relative width is about $4r/s$:
 
 ```{r}
 #| label: pinned
-horns_range <- function(sd, r, n, k, items = 1) {
-  m <- k - 1
-  f <- function(s) 4 * (n - 1) * (s * items)^2 / (n * m^2)
-  c(low = f(sd - r), high = f(sd + r))
+
+horns_range <- function(sd, rounding_error, n, k, items = 1) {
+  sd_bounds <- c(low = sd - rounding_error, high = sd + rounding_error)
+  4 * (n - 1) * (sd_bounds * items)^2 / (n * (k - 1)^2)
 }
-round(horns_range(sd = 1.13, r = 0.005, n = 100, k = 5), 4)
+
+horns_range(sd = 1.13, rounding_error = 0.005, n = 100, k = 5) |>
+  round(4)
 ```
 
 In closure-core, CLOSURE on mean 3, SD 1.13, $n = 100$ on 1–5 finds 313
@@ -203,7 +248,7 @@ $$
 $$
 So
 $$
-h_{\text{uniform}} = \frac{m(m+2)/12}{m^2/4} = \frac{m+2}{3m} = \frac{k+1}{3(k-1)} .
+h_u = \frac{m(m+2)/12}{m^2/4} = \frac{m+2}{3m} = \frac{k+1}{3(k-1)} .
 $$
 It depends on $k$ alone: 1 on two values, 0.5 on five, 0.444 on seven, and
 falling towards $1/3$, the continuous uniform's value, on long scales. $n$
@@ -212,6 +257,9 @@ unsum's `horns()` documentation gives the same closed form.
 
 The formula $\sigma^2 = L(L+2)/12$ for a uniform block of $L + 1$ consecutive
 positions is used again below.
+
+Whether a horns index above $h_u$ rules out a single peak depends on the
+mean: @sec-uniform-line gives the answer.
 
 ## The single-peak ceiling {#sec-ceiling}
 
@@ -226,19 +274,19 @@ terms this is a histogram with a unimodality deficit of 0.
 ::: {.callout-important}
 ## Theorem
 
-Every single-peaked histogram on $m + 1$ evenly spaced positions has
+Every single-peaked histogram on $k = m + 1$ evenly spaced positions has
 $$
-\sigma^2 \le \left(\frac{2m+1}{6}\right)^2,
+\sigma^2 \le \left(\frac{2m+1}{6}\right)^2 = \left(\frac{2k-1}{6}\right)^2,
 \qquad\text{so}\qquad
 h \le \frac{(2m+1)^2}{9m^2} = \frac{(2k-1)^2}{9(k-1)^2}.
 $$
 Equality holds exactly for
 $$
 p = (1-q)\,\delta_0 + q\,U_{\{0,\dots,m\}},
-\qquad q = \frac{2m+1}{3m},
+\qquad q = \frac{2m+1}{3m} = \frac{2k-1}{3(k-1)},
 $$
 and its mirror image: a uniform histogram with an extra share
-$1 - q = (m-1)/(3m)$ of the sample on one end.
+$1 - q = (m-1)/(3m) = (k-2)/(3(k-1))$ of the sample on one end.
 :::
 
 On 1–5 ($m = 4$), $q = 3/4$: an extra quarter of the sample on the bottom
@@ -356,32 +404,60 @@ single-peaked histogram (Step 3) never lowers its variance.
 
 ```{r}
 #| label: brute-force
-check <- function(k, n) {
-  x <- compositions(n, k)
-  sp <- apply(x, 1, single_peaked)
-  h <- apply(x[sp, , drop = FALSE], 1, horns)
-  sorted_gain <- apply(x[sp, , drop = FALSE], 1,
-                       function(r) pop_var(sort(r, decreasing = TRUE)) - pop_var(r))
-  data.frame(k, n, histograms = nrow(x), single_peaked = sum(sp),
-             highest_horns = max(h), ceiling = ceiling_horns(k),
-             sorting_never_lowers = all(sorted_gain > -1e-12))
+
+check_ceiling <- function(k, n) {
+  # split() gives plain vectors; head() and tail() are slow on the
+  # one-dimensional arrays that asplit() gives.
+  count_matrix <- compositions(n, k)
+  histograms <- split(count_matrix, row(count_matrix))
+
+  single_peaked <- histograms |>
+    keep(is_single_peaked)
+
+  sorting_gains <- single_peaked |>
+    map_dbl(\(counts) {
+      var_population(sort(counts, decreasing = TRUE)) - var_population(counts)
+    })
+
+  highest_horns <- single_peaked |>
+    map_dbl(horns) |>
+    max()
+
+  tibble(
+    k = k,
+    n = n,
+    histograms = length(histograms),
+    single_peaked = length(single_peaked),
+    highest_horns = highest_horns,
+    ceiling = horns_ceiling(k),
+    sorting_never_lowers = all(sorting_gains > -TOLERANCE)
+  )
 }
-res <- do.call(rbind, list(check(3, 60), check(4, 36), check(5, 40),
-                           check(6, 20), check(7, 14)))
-res
-stopifnot(all(res$highest_horns <= res$ceiling + 1e-12),
-          all(res$sorting_never_lowers))
-# Reached exactly where the extreme histogram has whole counts:
-stopifnot(abs(horns(c(40, 15, 15, 15, 15)) - 0.5625) < 1e-12,
-          res$highest_horns[res$k == 5] == 0.5625)
+
+checks <- tibble(k = 3:7, n = c(60, 36, 40, 20, 14)) |>
+  pmap(check_ceiling) |>
+  list_rbind()
+
+checks
+
+stopifnot(
+  all(checks$highest_horns <= checks$ceiling + TOLERANCE),
+  all(checks$sorting_never_lowers)
+)
+
+# The ceiling is reached where the extreme histogram has whole counts.
+stopifnot(
+  near(horns(c(40, 15, 15, 15, 15)), 0.5625),
+  near(checks$highest_horns[checks$k == 5], 0.5625)
+)
 ```
 
 ### The 4/9 limit, and the continuous version
 
 $$
-\frac{(2m+1)^2}{9m^2} = \frac{(2 + 1/m)^2}{9}
+\frac{(2m+1)^2}{9m^2} = \frac{(2k-1)^2}{9(k-1)^2} = \frac{(2 + 1/(k-1))^2}{9}
 $$
-falls as $m$ grows and tends to $4/9 \approx 0.444$. The extreme histogram
+falls as $k$ grows and tends to $4/9 \approx 0.444$. The extreme histogram
 tends to one third of the sample on one end of the scale and two thirds
 spread evenly ($1 - q \to 1/3$).
 
@@ -398,13 +474,14 @@ above.
 $$
 \frac{(2m+1)^2}{9m^2} - \frac{m+2}{3m}
 = \frac{(2m+1)^2 - 3m(m+2)}{9m^2}
-= \frac{(m-1)^2}{9m^2} \ \ge 0 .
+= \frac{(m-1)^2}{9m^2} = \frac{(k-2)^2}{9(k-1)^2} \ \ge 0 .
 $$
 The ceiling lies above the uniform histogram's horns index on every scale with
 three or more values, and equals it on two values, where every histogram is
 single-peaked. So "more spread out than uniform" is not yet "cannot be
 single-peaked": on 1–5, a horns index between 0.5 and 0.5625 is more spread
-out than uniform, yet a floor effect fits.
+out than uniform, yet a floor effect fits at some means, though not at the
+midpoint (@sec-uniform-line).
 
 ### In scale points
 
@@ -419,12 +496,15 @@ $R/3 + 1/6$: 1.5 on 1–5, 2.17 on 1–7, 3.5 on 0–10.
 
 ```{r}
 #| label: table
-k <- c(2:11, 21, 101)
-data.frame(k,
-           uniform = round(uniform_horns(k), 4),
-           ceiling = round(ceiling_horns(k), 4),
-           gap = round((k - 2)^2 / (9 * (k - 1)^2), 4),
-           max_pop_sd_on_1_to_k = round((2 * k - 1) / 6, 4))
+
+tibble(k = c(2:11, 21, 101)) |>
+  mutate(
+    uniform = horns_uniform(k),
+    ceiling = horns_ceiling(k),
+    gap = ceiling - uniform,
+    population_sd_max = (2 * k - 1) / 6
+  ) |>
+  mutate(across(-k, \(x) round(x, 4)))
 ```
 
 ## The ceiling at a given mean {#sec-mean-ceiling}
@@ -543,26 +623,36 @@ proof of it.
 
 ```{r}
 #| label: mean-ceiling-proof
-# Every block's average of psi_j is at most 0, and the four corners match the
-# table's closed forms (in doubles; an exact rational check up to m = 60 was
-# run separately).
-psi_avg <- function(a, b, j, m) {
+
+# In doubles; an exact rational check up to m = 60 was run separately.
+psi_mean <- function(a, b, j, m) {
   x <- a:b
-  lam <- max(0, 2 * (m - 1 - j) / 3)
-  mean((x - m) * (x - (m - 1) / 3) + lam * (x - m / 2))
+  lambda <- max(0, 2 * (m - 1 - j) / 3)
+
+  mean((x - m) * (x - (m - 1) / 3) + lambda * (x - m / 2))
 }
-worst <- -Inf
-for (m in 1:30) for (j in 0:m) {
-  for (a in 0:j) for (b in j:m) worst <- max(worst, psi_avg(a, b, j, m))
-  if (j <= m - 1) {
-    stopifnot(abs(psi_avg(0, m, j, m)) < 1e-9,
-              abs(psi_avg(0, j, j, m)) < 1e-9,
-              abs(psi_avg(j, m, j, m) + j / 3) < 1e-9,
-              abs(psi_avg(j, j, j, m) + j * (m - j + 1) / 3) < 1e-9)
-  }
-}
-worst
-stopifnot(worst < 1e-9)
+
+# Every block {a..b} that contains the mode j.
+blocks <- expand_grid(m = 1:30, j = 0:30, a = 0:30, b = 0:30) |>
+  filter(j <= m, a <= j, j <= b, b <= m) |>
+  mutate(psi = pmap_dbl(list(a, b, j, m), psi_mean))
+
+max(blocks$psi)
+stopifnot(max(blocks$psi) < TOLERANCE)
+
+# The four corner blocks, in the order of the table, which assumes j < m.
+corners <- blocks |>
+  filter(j < m, a == 0 | a == j, b == j | b == m) |>
+  mutate(
+    psi_table = case_when(
+      a == 0 & b == m ~ 0,
+      a == 0 & b == j ~ 0,
+      a == j & b == m ~ -j / 3,
+      .default = -j * (m - j + 1) / 3
+    )
+  )
+
+stopifnot(all(near(corners$psi, corners$psi_table)))
 ```
 
 ### A second check
@@ -590,40 +680,56 @@ over the four corner blocks has the same value. $\blacksquare$
 
 ```{r}
 #| label: mean-ceiling
-# Largest variance of a single-peaked distribution on 0..m with mean mu,
-# by the corner-block reduction.
-exact_max <- function(m, mu) {
-  blk <- function(a, b) {             # mean and E[X^2] of the uniform on a..b
-    L <- b - a; mn <- (a + b) / 2
-    c(mn, L * (L + 2) / 12 + mn^2)
-  }
-  best <- -Inf
-  for (j in 0:m) {
-    S <- rbind(blk(j, j), blk(0, j), blk(j, m), blk(0, m))
-    for (a in 1:4) for (b in 1:4) {
-      ma <- S[a, 1]; mb <- S[b, 1]
-      if (ma < mb && ma <= mu && mu <= mb) {
-        w <- (mb - mu) / (mb - ma)
-        best <- max(best, w * S[a, 2] + (1 - w) * S[b, 2] - mu^2)
-      } else if (ma == mb && abs(ma - mu) < 1e-12) {
-        best <- max(best, S[a, 2] - mu^2)
-      }
-    }
-  }
-  best
+
+# Navard et al.'s bound, for a mean mu on the categories 1..k.
+navard_b_mu <- function(mu, k) {
+  case_when(
+    2 * mu > k + 1 ~ ((4 * k + 1) * mu - k * (k + 1)) / 3 - mu^2,
+    near(2 * mu, k + 1) ~ (k^2 - 1) / 12,
+    .default = ((2 * k + 5) * mu - 2 * (k + 1)) / 3 - mu^2
+  )
 }
-# Navard et al.'s bound, categories 1..n, mean mu1.
-B_mu <- function(mu1, n) {
-  if (2 * mu1 > n + 1) ((4 * n + 1) * mu1 - n * (n + 1)) / 3 - mu1^2
-  else if (2 * mu1 == n + 1) (n^2 - 1) / 12
-  else ((2 * n + 5) * mu1 - 2 * (n + 1)) / 3 - mu1^2
-}
-gap <- 0
-for (m in 1:14) for (mu in seq(0, m, length.out = 141)) {
-  gap <- max(gap, abs(exact_max(m, mu) - B_mu(mu + 1, m + 1)))
-}
-gap
-stopifnot(gap < 1e-9)
+
+# Mean and E[X^2] of the corner blocks {j}, {0..j}, {j..m} and {0..m} of
+# every mode j.
+corners <- expand_grid(m = 1:14, j = 0:14) |>
+  filter(j <= m) |>
+  reframe(a = c(j, 0, j, 0), b = c(j, j, m, m), .by = c(m, j)) |>
+  mutate(
+    mean = (a + b) / 2,
+    square = (b - a) * (b - a + 2) / 12 + mean^2
+  )
+
+# Mixing two blocks of the same mode keeps the distribution single-peaked;
+# the weights are fixed by the mean.
+var_max <- corners |>
+  inner_join(
+    corners,
+    by = c("m", "j"),
+    suffix = c("_low", "_high"),
+    relationship = "many-to-many"
+  ) |>
+  filter(mean_low < mean_high) |>
+  expand_grid(fraction = (0:140) / 140) |>
+  mutate(
+    mu = m * fraction,
+    weight_low = (mean_high - mu) / (mean_high - mean_low)
+  ) |>
+  filter(mean_low <= mu, mu <= mean_high) |>
+  summarise(
+    var_max = max(
+      weight_low * square_low + (1 - weight_low) * square_high - mu^2
+    ),
+    .by = c(m, mu)
+  )
+
+largest_gap <- var_max |>
+  mutate(gap = abs(var_max - navard_b_mu(mu + 1, m + 1))) |>
+  pull(gap) |>
+  max()
+
+largest_gap
+stopifnot(nrow(var_max) == 14 * 141, largest_gap < TOLERANCE)
 ```
 
 The direct computation and $B_\mu$ agree at every mean tested.
@@ -668,6 +774,97 @@ for small samples: on 1–7 with $n = 5$ the largest single-peaked population
 SD is $\sqrt{2}$, not $13/6$, so mean 4.00 and SD 1.73 are flagged although
 $B_\mu$ allows them.
 
+## The line at a given mean, and the uniform value {#sec-uniform-line}
+
+To decide whether data could have been single-peaked, compare its horns index
+with the line at its mean, not with the uniform value. The reported SD fixes
+the horns index (@sec-pinned), so the CLOSURE samples are not needed for this.
+
+**The line in horns units.** Let $D = |\mu - m/2| \ge 0$ be the distance of
+the mean from the midpoint, in grid steps. For $\mu \ge m/2$, substituting
+$\mu = m/2 + D$ into $V(\mu)$ of @sec-mean-ceiling gives
+$$
+V = \frac{m(m+2)}{12} + \frac{(m-1)\,D}{3} - D^2 ,
+$$
+and by mirror symmetry the same holds below the midpoint. The first term is
+the uniform histogram's variance (@sec-uniform). Dividing by $m^2/4$:
+$$
+h_{\max}(D) = \frac{m+2}{3m} + \frac{4D}{m^2}\left(\frac{m-1}{3} - D\right)
+= \frac{k+1}{3(k-1)} + \frac{4D}{(k-1)^2}\left(\frac{k-2}{3} - D\right).
+$$
+No single-peaked histogram with this mean has a higher horns index, and the
+mixture in the theorem of @sec-mean-ceiling reaches it.
+
+**Both earlier values are special cases.** The second term is a downward
+parabola in $D$ that is 0 at $D = 0$ and at $D = (k-2)/3$, with its peak
+halfway between:
+
+| $D$ | Means on 1–5 | Line $h_{\max}(D)$ | On 1–5 |
+|---|---|---|---|
+| $0$, the midpoint | 3 | $h_u = \dfrac{k+1}{3(k-1)}$, the uniform value | 0.5 |
+| $\dfrac{k-2}{6}$ | 2.5, 3.5 | $\dfrac{(2k-1)^2}{9(k-1)^2}$, the ceiling of @sec-ceiling | 0.5625 |
+| $\dfrac{k-2}{3}$ | 2, 4 | $h_u$ again | 0.5 |
+| $\dfrac{k-1}{2}$, an end | 1, 5 | $0$: every response at that end | 0 |
+
+So $h_u$ is the line at the midpoint, but also at two other means; on 1–5
+these are 2 and 4, on 1–7 they are 2.33 and 5.67.
+
+**What comparing a horns index $h$ with $h_u$ shows.**
+
+- *Mean at the midpoint:* $h > h_u$ rules out a single peak.
+- *Mean between the midpoint and $D = (k-2)/3$:* the line is above $h_u$, so
+  $h > h_u$ does not rule out a single peak. A single peak can lean towards
+  one end: the floor effect $(40, 15, 15, 15, 15)$ on 1–5 has mean 2.5 and
+  horns 0.5625, above $h_u = 0.5$, and no dip.
+- *Mean beyond $D = (k-2)/3$, towards an end:* the line is below $h_u$, so
+  even $h < h_u$ can rule out a single peak. On 1–5 with $n = 50$, mean 1.5
+  and SD 1.2 give $h = 0.353$, against a line of 0.3125. CLOSURE finds two
+  samples, and both have a dip (@sec-related).
+
+With a rounded mean, the line is the highest one over the means the rounding
+allows. That is how `beyond_single_peak` works (@sec-sd); it also uses the
+lower line of whole counts of the actual $n$.
+
+```{r}
+#| label: line-by-mean
+
+horns_line <- function(mean, k) {
+  distance <- abs(mean - (k + 1) / 2)
+  horns_uniform(k) + 4 * distance * ((k - 2) / 3 - distance) / (k - 1)^2
+}
+
+# The line is Navard et al.'s B_mu in horns units, on every scale.
+lines <- expand_grid(k = 2:15, fraction = (0:200) / 200) |>
+  mutate(mean = 1 + fraction * (k - 1))
+
+stopifnot(all(near(
+  horns_line(lines$mean, lines$k),
+  navard_b_mu(lines$mean, lines$k) / ((lines$k - 1)^2 / 4)
+)))
+
+tibble(mean = seq(1, 5, by = 0.5)) |>
+  mutate(
+    line = horns_line(mean, k = 5),
+    compared_with_uniform = case_when(
+      near(line, horns_uniform(5)) ~ "equal",
+      line > horns_uniform(5) ~ "higher",
+      .default = "lower"
+    )
+  )
+```
+
+The intuition that the uniform is the most spread-out single peak has a
+history. Seaman, Young and Marco (1986) claimed it for continuous unimodal
+densities on $[0, 1]$ that are no higher at either end than the uniform
+density; Dharmadhikari and Joag-Dev (1989) refuted the claim with a
+counterexample whose mean is off the midpoint. Navard et al. (1993) added the
+centred mean to the discrete form of the condition (@sec-related). The
+centred mean alone suffices (@sec-mean-ceiling).
+
+Above the line, the exact claim is "not single-peaked": the histogram has a
+dip somewhere, which need not count as a second mode at the cutoffs of the
+shape classes (@sec-verdict-numbers).
+
 ## From the ceiling to a reported SD {#sec-sd}
 
 In grid steps the ceiling on the population SD is $(2m+1)/6$; in scale points
@@ -682,7 +879,8 @@ $\sigma_{\max}\sqrt{n/(n-1)}$.
 
 That is the line at the most favourable mean. At a given mean the line is
 $\sqrt{V(\mu)}$ from @sec-mean-ceiling, lower everywhere else: on 1–5 it is
-1.5 at means 2.5 and 3.5, but $\sqrt{2} = 1.41$, the uniform's SD, at mean 3.
+1.5 at means 2.5 and 3.5, but $\sqrt{2} = 1.41$, the uniform's SD, at means
+2, 3 and 4 (@sec-uniform-line).
 
 Because the reported mean and SD are rounded, the flag uses every mean and
 the lowest SD the rounding allows: `beyond_single_peak` is true when samples
@@ -708,23 +906,33 @@ integer units.
 
 ```{r}
 #| label: thresholds
-# Smallest reported SD, at two decimals with rounding error 0.005, past the
-# mean-free line on a single-item 1..k scale, whatever the mean.
-flagged_from <- function(k, n, r = 0.005) {
+
+# Smallest reported SD, at two decimals, past the mean-free line on a
+# single-item 1..k scale, whatever the mean.
+sd_flagged_from <- function(k, n, rounding_error = 0.005) {
   line <- (2 * k - 1) / 6 * sqrt(n / (n - 1))
-  ceiling((line + r) * 100 + 1e-9) / 100
+  # An SD whose lowest admissible value sits exactly on the line is not past
+  # it, so an exact hundredth moves up to the next one.
+  ceiling((line + rounding_error) * 100 + TOLERANCE) / 100
 }
-expand.grid(k = c(5, 7), n = c(20, 50, 100, 1000)) |>
-  transform(flagged_from_sd = mapply(flagged_from, k, n))
+
+expand_grid(k = c(5, 7), n = c(20, 50, 100, 1000)) |>
+  mutate(flagged_from_sd = sd_flagged_from(k, n))
 ```
 
 ```{r}
 #| label: lines-by-mean
-# The line for a reported SD at each mean on 1..5, n = 50: sqrt of B_mu,
-# converted to a sample SD.
+
+# The line for a reported SD at each mean on 1..5 with n = 50: B_mu as a
+# sample SD, and the exact line at this n that the flag uses.
 n <- 50
-data.frame(mean = seq(1.5, 4.5, by = 0.5)) |>
-  transform(sd_line = round(sqrt(sapply(mean, B_mu, n = 5) * n / (n - 1)), 3))
+
+tibble(mean = seq(1.5, 4.5, by = 0.5)) |>
+  mutate(
+    sd_line_b_mu = sqrt(navard_b_mu(mean, k = 5) * n / (n - 1)),
+    sd_line_exact = sd_max_unimodal(mean, n, lower = 1, upper = 5),
+    across(-mean, \(x) round(x, 3))
+  )
 ```
 
 On 1–5 with $n = 100$ and mean 2.5, where the mean-free line applies: SD 1.52
@@ -766,6 +974,7 @@ line, and every one of CLOSURE's 68 samples has a dip. closure-core's test
 
 ```{r}
 #| label: limits
+
 horns(c(0, 10, 0, 10, 0))
 ```
 
@@ -871,12 +1080,15 @@ exists for means near the middle of the scale:
 
 ```{r}
 #| label: band
-band <- function(l, u) {
-  R <- u - l
-  half <- sqrt(R^2 / 4 - (R / 3 + 1 / 6)^2)
-  c(from = (l + u) / 2 - half, to = (l + u) / 2 + half)
-}
-round(rbind(`1-5` = band(1, 5), `1-7` = band(1, 7)), 3)
+
+# Means at which the arch rises above the mean-free line, R / 3 + 1 / 6.
+tibble(scale = c("1-5", "1-7"), l = 1, u = c(5, 7)) |>
+  mutate(
+    half_width = sqrt((u - l)^2 / 4 - ((u - l) / 3 + 1 / 6)^2),
+    from = round((l + u) / 2 - half_width, 3),
+    to = round((l + u) / 2 + half_width, 3)
+  ) |>
+  select(scale, from, to)
 ```
 
 On 1–5, for means below 1.68 or above 4.32, any SD past the mean-free line
