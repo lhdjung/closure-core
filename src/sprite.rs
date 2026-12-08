@@ -844,7 +844,9 @@ where
         n_usize,
         config.batch_size,
         config.format,
-        config.show_progress.then_some((1000, "distributions")),
+        config
+            .show_progress
+            .then_some((1000, "distributions", None)),
         rx_results,
         writer_failed_for_thread,
     );

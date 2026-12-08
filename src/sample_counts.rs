@@ -839,7 +839,7 @@ pub trait SampleFormat<U: IntegerType> {
         n: usize,
         batch_size: usize,
         format: OutputFormat,
-        progress: Option<(usize, &'static str)>,
+        progress: Option<(usize, &'static str, Option<usize>)>,
         rx: Receiver<Vec<(Vec<u32>, f64)>>,
         writer_failed: Arc<AtomicUsize>,
     ) -> JoinHandle<Result<usize, String>> {
@@ -860,7 +860,7 @@ pub trait SampleFormat<U: IntegerType> {
         n: usize,
         batch_size: usize,
         format: OutputFormat,
-        progress: Option<(usize, &'static str)>,
+        progress: Option<(usize, &'static str, Option<usize>)>,
         rx: Receiver<Vec<(Vec<u32>, f64)>>,
     ) -> Result<usize, String> {
         let mut counts_writer = if format.writes_counts() {
@@ -901,9 +901,17 @@ pub trait SampleFormat<U: IntegerType> {
                 total_written += 1;
             }
 
-            if let Some((every, label)) = progress {
+            if let Some((every, label, expected)) = progress {
                 if total_written - last_progress_report >= every {
-                    eprintln!("Progress: {} {} written...", total_written, label);
+                    let written = with_commas(total_written);
+                    match expected {
+                        Some(total) if total > 0 => eprintln!(
+                            "Progress: {written} of {} {label} written ({:.1}%)...",
+                            with_commas(total),
+                            100.0 * total_written as f64 / total as f64
+                        ),
+                        _ => eprintln!("Progress: {written} {label} written..."),
+                    }
                     last_progress_report = total_written;
                 }
             }
@@ -920,10 +928,10 @@ pub trait SampleFormat<U: IntegerType> {
                 .map_err(|e| format!("failed to close the sample file: {e}"))?;
         }
 
-        if let Some((_, label)) = progress {
+        if let Some((_, label, _)) = progress {
             eprintln!(
-                "Streaming complete: {} total {} written",
-                total_written, label
+                "Streaming complete: {} total {label} written",
+                with_commas(total_written)
             );
         }
 
@@ -1047,5 +1055,35 @@ mod tests {
         assert_eq!(count_data_type(60), DataType::UInt8);
         assert_eq!(count_data_type(1000), DataType::UInt16);
         assert_eq!(count_data_type(100_000), DataType::UInt32);
+    }
+}
+
+/// Format a count with a comma between each group of three digits, as in
+/// `1,969,965`, so large progress counts read at a glance.
+fn with_commas(n: usize) -> String {
+    let digits = n.to_string();
+    let mut out = String::with_capacity(digits.len() + digits.len() / 3);
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}
+
+#[cfg(test)]
+mod with_commas_tests {
+    #[test]
+    fn groups_digits_in_threes() {
+        for (n, s) in [
+            (0, "0"),
+            (999, "999"),
+            (1_000, "1,000"),
+            (1_969_965, "1,969,965"),
+            (100_000, "100,000"),
+        ] {
+            assert_eq!(super::with_commas(n), s);
+        }
     }
 }

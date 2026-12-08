@@ -2972,10 +2972,33 @@ where
     let total_counter = Arc::new(AtomicUsize::new(0));
     let counter_for_thread = total_counter.clone();
 
-    // Counter for tracking progress through initial combinations
-    let initial_combo_counter = Arc::new(AtomicUsize::new(0));
     let combinations = generate_initial_combinations(ctx.scale_range(), ctx.seed_depth());
-    let initial_combo_total = combinations.len();
+
+    // Progress is reported against the exact number of samples, counted up
+    // front. Seeds differ wildly in how many samples they hold, so counting
+    // seeds raced to ~95% while most of the work was still ahead. The DP
+    // counter is cheap next to the enumeration: about 0.3 s for n = 120
+    // (24 million samples) and 5 s for n = 200 (476 million).
+    let expected_total = if config.show_progress {
+        let to_f64 = |x: T| x.to_f64().unwrap_or(f64::NAN);
+        let to_i32 = |x: U| x.to_i32().unwrap_or(i32::MAX);
+        closure_count(
+            to_f64(mean),
+            to_f64(sd),
+            to_i32(n),
+            to_i32(scale_min),
+            to_i32(scale_max),
+            to_f64(rounding_error_mean),
+            to_f64(rounding_error_sd),
+        )
+        .ok()
+        .map(|c| {
+            let c = usize::try_from(c).unwrap_or(usize::MAX);
+            stop_after.map_or(c, |limit| c.min(limit))
+        })
+    } else {
+        None
+    };
 
     // The value grid every result in this run is indexed on.
     let grid = <Closure as SampleFormat<U>>::value_grid(scale_min, scale_max, items);
@@ -3000,7 +3023,9 @@ where
         n_usize,
         config.batch_size,
         config.format,
-        config.show_progress.then_some((100_000, "combinations")),
+        config
+            .show_progress
+            .then_some((100_000, "combinations", expected_total)),
         rx_results,
         writer_failed_for_thread,
     );
@@ -3095,16 +3120,6 @@ where
             if counter_for_thread.load(Ordering::Relaxed) >= limit {
                 return;
             }
-        }
-
-        // Track progress through initial combinations
-        let current_initial = initial_combo_counter.fetch_add(1, Ordering::Relaxed) + 1;
-        if config.show_progress && current_initial.is_multiple_of(10) {
-            let percentage = (current_initial as f64 / initial_combo_total as f64) * 100.0;
-            eprintln!(
-                "Progress: {:.1}% of initial combinations explored...",
-                percentage
-            );
         }
 
         // Calculate how many more results we need
