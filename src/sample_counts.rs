@@ -1060,7 +1060,7 @@ mod tests {
 
 /// Format a count with a comma between each group of three digits, as in
 /// `1,969,965`, so large progress counts read at a glance.
-fn with_commas(n: usize) -> String {
+pub(crate) fn with_commas(n: usize) -> String {
     let digits = n.to_string();
     let mut out = String::with_capacity(digits.len() + digits.len() / 3);
     for (i, c) in digits.chars().enumerate() {

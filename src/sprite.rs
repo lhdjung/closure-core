@@ -844,9 +844,10 @@ where
         n_usize,
         config.batch_size,
         config.format,
+        // SPRITE samples at random, so the only total it knows is the limit.
         config
             .show_progress
-            .then_some((1000, "distributions", None)),
+            .then_some((1000, "distributions", stop_after)),
         rx_results,
         writer_failed_for_thread,
     );
@@ -1011,7 +1012,7 @@ fn find_distributions_all_streaming<U>(
             if config.show_progress {
                 eprintln!(
                     "Warning: Too many failed attempts ({}). Stopping search.",
-                    failures
+                    crate::sample_counts::with_commas(failures as usize)
                 );
             }
             should_stop.store(true, Ordering::Relaxed);
@@ -1030,7 +1031,7 @@ fn find_distributions_all_streaming<U>(
                     eprintln!(
                         "Warning: Duplicate rate {:.1}%: the distributions SPRITE reaches look exhausted ({} unique). Stopping search.",
                         duplicate_rate * 100.0,
-                        n_found as usize
+                        crate::sample_counts::with_commas(n_found as usize)
                     );
                 }
                 should_stop.store(true, Ordering::Relaxed);

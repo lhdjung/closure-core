@@ -37,9 +37,10 @@ fn bool_cell(path: &str, column: &str) -> bool {
 }
 
 #[test]
-fn a_sample_size_equal_to_the_seed_depth_is_still_checked() {
-    // n = 2 is exactly the DFS seed depth, so the search never enters the loop
-    // that checks the sum and upper SD bounds. The terminal check has to.
+fn a_seed_that_is_a_whole_sample_is_still_checked() {
+    // At n = 2 a seed can hold the whole sample, so the search never enters
+    // the loop that checks the sum and upper SD bounds. The terminal check
+    // has to.
     let results =
         closure_parallel::<f64, i32>(3.0, 0.0, 2, 1, 5, 0.0, 0.0, 1, None, None, None).unwrap();
     let samples: Vec<Vec<i32>> = (0..results.results.len())

@@ -1049,7 +1049,7 @@ pub(crate) const MAX_GRID_WIDTH: usize = 100_000;
 pub(crate) const MAX_LISTING_N: usize = 1_000_000;
 
 /// Most branches a CLOSURE search is split into up front; see
-/// [`ClosureSearchContext::seed_depth`].
+/// [`closure_seeds`].
 const MAX_SEEDS: u128 = 10_000;
 
 /// The rounding errors, widened by how precisely `T` holds the inputs.
@@ -1276,24 +1276,6 @@ impl ClosureSearchContext {
     /// Number of scale values.
     fn scale_range(&self) -> usize {
         (self.scale_max - self.scale_min + 1) as usize
-    }
-
-    /// Seed depth for splitting the search into independent branches: three
-    /// values, or fewer when `n` is smaller than that. Two gave only 28
-    /// very unevenly sized branches on a 7-point scale; three balances the
-    /// load measurably better and four adds nothing.
-    ///
-    /// The seeds are listed before searching, `C(k + d − 1, d)` of them for
-    /// `k` scale values, so on a wide scale the depth drops until there are at
-    /// most [`MAX_SEEDS`]. At depth three a 0..=600 scale listed 36 million
-    /// seeds and took 1.7 GB before searching any of them.
-    fn seed_depth(&self) -> usize {
-        let k = self.scale_range() as u128;
-        let seeds = |d: u128| (0..d).fold(1u128, |acc, i| acc * (k + d - 1 - i) / (i + 1));
-        (1..=self.n.min(3))
-            .rev()
-            .find(|&d| seeds(d as u128) <= MAX_SEEDS)
-            .unwrap_or(1)
     }
 }
 
@@ -2126,30 +2108,112 @@ where
     RecordBatch::try_new(schema, arrays).map_err(|e| e.into())
 }
 
-/// Every sorted combination of `depth` scale-value indices from
-/// `0..scale_range`, each the seed of one independent search branch.
-fn generate_initial_combinations(scale_range: usize, depth: usize) -> Vec<Vec<usize>> {
-    let mut seeds = Vec::new();
-    let mut combo = Vec::with_capacity(depth);
-    fn walk(
-        scale_range: usize,
-        min_idx: usize,
-        left: usize,
-        combo: &mut Vec<usize>,
-        out: &mut Vec<Vec<usize>>,
-    ) {
-        if left == 0 {
-            out.push(combo.clone());
-            return;
+/// One branch of the CLOSURE search: the first distinct values of a sample,
+/// as `(value index, count)` pairs in increasing order of value. Its branch
+/// adds only values above the last one.
+type Seed = Vec<(usize, u32)>;
+
+/// Split the search into branches by the first distinct values a sample uses
+/// and how often each occurs.
+///
+/// Seeding by the first few sorted values put nearly all the work in one
+/// branch: with a mean of 3.5 on 1..=7, almost every sample of 85 starts
+/// 1, 1, 1, so that branch held 88% of the samples. One thread did most of
+/// the work while the others idled, and progress stood still. Fixing how
+/// many 1s there are splits that branch up.
+///
+/// The number of distinct values grows while there are at most [`MAX_SEEDS`]
+/// seeds. Seeds come in the order of their samples, so results keep the
+/// lexicographic order of the sorted samples.
+fn closure_seeds(ctx: &ClosureSearchContext) -> Vec<Seed> {
+    // ponytail: past MAX_SEEDS even at one distinct value (thousands of
+    // values on a wide scale), the search runs as one branch on one thread.
+    let mut best = vec![Vec::new()];
+    for distinct in 1..=ctx.scale_range() {
+        let mut seeds = Vec::new();
+        if !seed_walk(ctx, distinct, 0, 0, 0, 0, &mut Vec::new(), &mut seeds) {
+            break;
         }
-        for idx in min_idx..scale_range {
-            combo.push(idx);
-            walk(scale_range, idx, left - 1, combo, out);
-            combo.pop();
+        let settled = seeds.len() == best.len();
+        best = seeds;
+        if settled {
+            // No seed grew, so every one is already a whole sample.
+            break;
         }
     }
-    walk(scale_range, 0, depth, &mut combo, &mut seeds);
-    seeds
+    best.sort_unstable_by(|a, b| {
+        let key = |s: &Seed| {
+            s.iter()
+                .map(|&(idx, c)| (idx, std::cmp::Reverse(c)))
+                .collect::<Vec<_>>()
+        };
+        key(a).cmp(&key(b))
+    });
+    best
+}
+
+/// List the seeds with `distinct` values below a partial sample of `k`
+/// values, adding values from `min_idx` up with the search's own pruning.
+/// Returns `false` once there would be more than [`MAX_SEEDS`].
+#[allow(clippy::too_many_arguments)]
+fn seed_walk(
+    ctx: &ClosureSearchContext,
+    distinct: usize,
+    min_idx: usize,
+    k: usize,
+    sum: i64,
+    ssq: i64,
+    seed: &mut Seed,
+    out: &mut Vec<Seed>,
+) -> bool {
+    // A sample with fewer distinct values is its own seed.
+    if seed.len() == distinct || k == ctx.n {
+        if out.len() as u128 >= MAX_SEEDS {
+            return false;
+        }
+        out.push(seed.clone());
+        return true;
+    }
+    for idx in min_idx..ctx.scale_range() {
+        let (mut k, mut sum, mut ssq) = (k, sum, ssq);
+        let mut copies = 0;
+        while k < ctx.n {
+            match closure_step(ctx, k, sum, ssq, idx) {
+                Step::Take(next_sum, next_ssq) => (sum, ssq) = (next_sum, next_ssq),
+                // No larger value fits either, as in the search itself.
+                Step::Stop if copies == 0 => return true,
+                _ => break,
+            }
+            k += 1;
+            copies += 1;
+            seed.push((idx, copies));
+            let within_cap = seed_walk(ctx, distinct, idx + 1, k, sum, ssq, seed, out);
+            seed.pop();
+            if !within_cap {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+/// The partial sample a seed stands for: its counts, length, sum, sum of
+/// squares, and the first value index its branch may add.
+fn seed_state(
+    seed: &[(usize, u32)],
+    ctx: &ClosureSearchContext,
+) -> (Vec<u32>, usize, i64, i64, usize) {
+    let mut counts = vec![0u32; ctx.scale_range()];
+    let (mut k, mut sum, mut ssq) = (0, 0i64, 0i64);
+    for &(idx, c) in seed {
+        counts[idx] = c;
+        let v = ctx.scale_min + idx as i64;
+        k += c as usize;
+        sum += v * c as i64;
+        ssq += v * v * c as i64;
+    }
+    let min_idx = seed.last().map_or(0, |&(idx, _)| idx + 1);
+    (counts, k, sum, ssq, min_idx)
 }
 
 /// Generate all valid combinations (memory mode) with summary statistics
@@ -2205,7 +2269,7 @@ where
         rounding_error_sd,
     )?;
     let n_usize = ctx.n;
-    let combinations = generate_initial_combinations(ctx.scale_range(), ctx.seed_depth());
+    let seeds = closure_seeds(&ctx);
 
     let k = ctx.scale_range();
 
@@ -2217,12 +2281,12 @@ where
         // work of finding a handful of samples.
         Some(limit) if limit <= 100 => {
             let mut found = Vec::with_capacity(limit * k);
-            for combo in &combinations {
+            for seed in &seeds {
                 let have = found.len() / k;
                 if have >= limit {
                     break;
                 }
-                found.extend(closure_branch(combo, &ctx, Some(limit - have)));
+                found.extend(closure_branch(seed, &ctx, Some(limit - have)));
             }
             vec![found]
         }
@@ -2231,22 +2295,22 @@ where
             // several can still overshoot it together; the truncation below
             // makes `stop_after` an exact upper bound.
             let found_count = AtomicUsize::new(0);
-            combinations
+            seeds
                 .par_iter()
-                .map(|combo| {
+                .map(|seed| {
                     let current = found_count.load(Ordering::Relaxed);
                     if current >= limit {
                         return Vec::new();
                     }
-                    let branch_results = closure_branch(combo, &ctx, Some(limit - current));
+                    let branch_results = closure_branch(seed, &ctx, Some(limit - current));
                     found_count.fetch_add(branch_results.len() / k, Ordering::Relaxed);
                     branch_results
                 })
                 .collect()
         }
-        None => combinations
+        None => seeds
             .par_iter()
-            .map(|combo| closure_branch(combo, &ctx, None))
+            .map(|seed| closure_branch(seed, &ctx, None))
             .collect(),
     };
     let mut results = Vec::with_capacity(branches.iter().map(Vec::len).sum());
@@ -2972,7 +3036,7 @@ where
     let total_counter = Arc::new(AtomicUsize::new(0));
     let counter_for_thread = total_counter.clone();
 
-    let combinations = generate_initial_combinations(ctx.scale_range(), ctx.seed_depth());
+    let seeds = closure_seeds(&ctx);
 
     // Progress is reported against the exact number of samples, counted up
     // front. Seeds differ wildly in how many samples they hold, so counting
@@ -3049,12 +3113,12 @@ where
             let mut freqs: Vec<f64> = Vec::with_capacity(grid_len);
             let mut found_count = 0;
 
-            for combo in &combinations {
+            for seed in &seeds {
                 if found_count >= limit {
                     break;
                 }
 
-                let branch_results = closure_branch(combo, &ctx, Some(limit - found_count));
+                let branch_results = closure_branch(seed, &ctx, Some(limit - found_count));
 
                 for counts in branch_results.chunks_exact(grid_len) {
                     if found_count >= limit {
@@ -3109,7 +3173,7 @@ where
     }
 
     // Process combinations in parallel (original path for unlimited or large limits)
-    combinations.par_iter().for_each(|combo| {
+    seeds.par_iter().for_each(|seed| {
         // Check if writer has failed before doing expensive computation
         if writer_failed_for_compute.load(Ordering::Relaxed) == 1 {
             return;
@@ -3133,7 +3197,7 @@ where
             None
         };
 
-        let mut branch_results = closure_branch(combo, &ctx, remaining);
+        let mut branch_results = closure_branch(seed, &ctx, remaining);
         if branch_results.is_empty() || writer_failed_for_compute.load(Ordering::Relaxed) == 1 {
             return;
         }
@@ -3220,38 +3284,20 @@ where
 /// compares them against the integer thresholds in [`ClosureSearchContext`],
 /// so no floating-point error accumulates along a branch.
 fn closure_branch(
-    seed: &[usize],
+    seed: &[(usize, u32)],
     ctx: &ClosureSearchContext,
     stop_after: Option<usize>,
 ) -> Vec<u32> {
     let mut results = Vec::new();
-    let mut counts = vec![0u32; ctx.scale_range()];
-    let mut sum = 0i64;
-    let mut ssq = 0i64;
-    for &idx in seed {
-        counts[idx] += 1;
-        let v = ctx.scale_min + idx as i64;
-        sum += v;
-        ssq += v * v;
-    }
-    let min_idx = seed.last().copied().unwrap_or(0);
+    let (mut counts, k, sum, ssq, min_idx) = seed_state(seed, ctx);
     // The limit in buffer elements, so the hot loop compares lengths directly.
     let limit = stop_after.map_or(usize::MAX, |limit| limit.saturating_mul(counts.len()));
-    let search: BranchSearch = if ctx.n - seed.len().min(ctx.n) > MAX_RECURSION_DEPTH {
+    let search: BranchSearch = if ctx.n - k > MAX_RECURSION_DEPTH {
         closure_branch_deep
     } else {
         closure_branch_recurse
     };
-    search(
-        &mut counts,
-        seed.len(),
-        sum,
-        ssq,
-        min_idx,
-        ctx,
-        limit,
-        &mut results,
-    );
+    search(&mut counts, k, sum, ssq, min_idx, ctx, limit, &mut results);
     results
 }
 
@@ -3454,6 +3500,39 @@ mod tests {
     }
 
     #[test]
+    fn seeds_split_the_search_without_gaps_overlaps_or_reordering() {
+        // The branches, run one after another, must give exactly what one
+        // unsplit search gives, in the same order.
+        let mut checked = 0;
+        for (lo, hi, ns) in [
+            (1, 5, 2..=12),
+            (1, 7, 2..=9),
+            (-3, 3, 2..=9),
+            (0, 1, 2..=12),
+            (0, 40, 2..=4),
+        ] {
+            for n in ns {
+                for mean_x10 in (lo * 10..=hi * 10).step_by(7) {
+                    for sd_x10 in (0..=30).step_by(5) {
+                        let (mean, sd) = (mean_x10 as f64 / 10.0, sd_x10 as f64 / 10.0);
+                        let ctx =
+                            ClosureSearchContext::new::<f64, i32>(mean, sd, n, lo, hi, 0.05, 0.05)
+                                .unwrap();
+                        let whole = closure_branch(&[], &ctx, None);
+                        let split: Vec<u32> = closure_seeds(&ctx)
+                            .iter()
+                            .flat_map(|seed| closure_branch(seed, &ctx, None))
+                            .collect();
+                        assert_eq!(split, whole, "mean {mean} sd {sd} n {n} {lo}..{hi}");
+                        checked += whole.len();
+                    }
+                }
+            }
+        }
+        assert!(checked > 10_000, "only {checked} values checked");
+    }
+
+    #[test]
     fn the_deep_search_finds_what_the_recursive_one_finds() {
         // Same samples, same order, over every seed of a sweep of small
         // inputs, with and without a limit.
@@ -3466,24 +3545,15 @@ mod tests {
                         let ctx =
                             ClosureSearchContext::new::<f64, i32>(mean, sd, n, lo, hi, 0.05, 0.05)
                                 .unwrap();
-                        for seed in
-                            generate_initial_combinations(ctx.scale_range(), ctx.seed_depth())
-                        {
+                        for seed in closure_seeds(&ctx) {
                             for limit in [usize::MAX, 2 * ctx.scale_range()] {
                                 let run = |search: BranchSearch| {
-                                    let mut counts = vec![0u32; ctx.scale_range()];
-                                    let (mut sum, mut ssq) = (0, 0);
-                                    for &idx in &seed {
-                                        counts[idx] += 1;
-                                        let v = ctx.scale_min + idx as i64;
-                                        sum += v;
-                                        ssq += v * v;
-                                    }
+                                    let (mut counts, k, sum, ssq, min_idx) =
+                                        seed_state(&seed, &ctx);
                                     let mut out = Vec::new();
-                                    let min_idx = seed.last().copied().unwrap_or(0);
                                     search(
                                         &mut counts,
-                                        seed.len(),
+                                        k,
                                         sum,
                                         ssq,
                                         min_idx,
