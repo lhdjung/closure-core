@@ -37,7 +37,8 @@ that affects unsum, and says exactly what to change in unsum for each one.
   `closure_count`; with it, y is the limit, and nothing is counted. Only
   progress output changes, so unsum needs no change.
 - **After `0e79e9a`:** the API changes, and unsum's binding needs seven
-  edits, none in R (section 9). Every entry point takes the reported
+  edits (section 9); unsum's branch `closure-core-summary-api` (`a69f07f`)
+  makes them. Every entry point takes the reported
   statistics as one `Summary`, CLOSURE no longer takes `items` (`cbc8fb6`),
   and `RestrictionsOption::Default` is now `RangeObserved` (`ef88b52`).
   SPRITE runs CLOSURE's input checks, so a mean beyond the scale is no
@@ -505,18 +506,22 @@ unsum revisions the line numbers move, but the edits are the same:
 - Map `restrict_min = "default"` to `RestrictionsOption::RangeObserved`. The
   R-side name can stay; unsum's default, `NULL`, is still `Null`.
 
-Results that change, for `NEWS.md`:
+Results that change:
 
-- SPRITE with a mean beyond the scale by more than its rounding error
-  returns no samples instead of an error, as CLOSURE does.
 - An empty SPRITE result is `exhaustive = TRUE` in `modality_summary` when
-  SPRITE proved before searching that no sample exists: a mean beyond the
-  scale, or an SD no sample reaches. It used to be `FALSE`, which read as
-  "SPRITE may have missed samples".
-- Invalid SPRITE input gets CLOSURE's error messages: a non-finite mean is
-  "mean, sd and the rounding errors must be finite" (it was "Mean is
-  outside the [scale_min, scale_max] range, …"), a negative SD "sd and the
-  rounding errors must not be negative".
+  SPRITE proved before searching that no sample exists, as for an SD no
+  sample on the scale reaches. It used to be `FALSE`, which read as "SPRITE
+  may have missed samples". unsum's warning for an empty result can then
+  say that the statistics are internally inconsistent, as it does for
+  CLOSURE; `a69f07f` does so in memory mode, with a test and a `NEWS.md`
+  line.
+- SPRITE with a mean beyond the scale by more than its rounding error
+  returns no samples instead of an error, and invalid SPRITE input gets
+  CLOSURE's error messages. unsum checks the mean against the scale, and
+  the other inputs, in R first, so its users see neither.
+
+`a69f07f` passes `devtools::test()` against closure-core `ccafc57`, built
+from a local path because these commits are not on GitHub yet (*verified*).
 
 unsum builds closure-core with its default features, so the `parquet`
 feature (`a8ce8c4`) changes nothing for it.
