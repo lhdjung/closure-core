@@ -1483,7 +1483,7 @@ CLOSURE adds only which values inside that interval whole counts can reach.
 
 | Question | Answer from the reported statistics alone | Answer from the samples |
 |---|---|---|
-| Could the data have been strictly unimodal? | No, if `beyond_single_peak` (from the reported mean and SD, any $n$, CLOSURE or SPRITE) | `deficit_min > 0` in an exhaustive CLOSURE run says no, at this mean |
+| Could the data have been strictly unimodal? | No, if `beyond_single_peak` (from the reported mean, SD and $n$, CLOSURE or SPRITE). Exactly, without listing samples: `closure_count_details` | `deficit_min > 0` in an exhaustive CLOSURE run says no |
 | How clearly does a second peak stand out, at least? | — | `second_peak_min` |
 | Could the data have been a bell rather than a floor or ceiling effect? | For strictly unimodal samples, an upper limit for `edge_drop` (see @sec-related) | `edge_drop_*`, and the band queries |
 | Could it have been flat? | — | `bar_gap_*` |

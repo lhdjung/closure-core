@@ -226,7 +226,8 @@ in one direction only: `FALSE` does not mean a single-peaked sample exists,
 because a single-peaked histogram can be wide enough without having an SD in
 the admissible range (at mean
 2.5, SD 1.49, `n = 100` on 1–5, all 363 samples have a dip and the flag is
-down); `deficit_min` answers that. It reads the SD as a sample SD, like
+down); `closure_count_details` answers that exactly without listing samples,
+and `deficit_min` does in an exhaustive CLOSURE run. It reads the SD as a sample SD, like
 everything else: a population SD would set it falsely. On 1–5 the line is a population SD
 of 1.5 at means 2.5 and 3.5, and 1.41 at mean 3; at mean 3 and `n = 50`, a
 reported SD of 1.44 is flagged. The derivation is in closure-core's

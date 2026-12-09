@@ -22,7 +22,7 @@ statistics allows, and to check new analytic bounds.
 | Question | Fastest answer today |
 |---|---|
 | Do the reported statistics fit together at all? | `closure_count` exactly, by dynamic programming, without listing datasets. GRIM, GRIMMER and BRIMMER are quicker screens, but they test necessary conditions only |
-| Could the data have been strictly single-peaked? | Often the reported mean and SD alone: `beyond_single_peak`. Otherwise CLOSURE's `deficit_min` |
+| Could the data have been strictly single-peaked? | Often the reported mean and SD alone: `beyond_single_peak`. Otherwise exactly, without listing datasets: `closure_count_details`. CLOSURE's `deficit_min` gives the same answer |
 | Must the data have had several peaks? | Almost always the reported statistics alone (see the sweep). Otherwise CLOSURE |
 | Could it have been a bell rather than a floor or ceiling effect? | For strictly single-peaked samples, an upper limit for `edge_drop` from the reported SD, with or without the mean (strait's `peak_height_max_unimodal()`). Exactly, and at a cutoff: CLOSURE, with `edge_drop_*` and the band queries |
 | Could it have been flat? | CLOSURE, with `bar_gap_*` |
@@ -126,8 +126,10 @@ paper on SD bounds under unimodality computes this limit).
   what they leave open.
 - **At large n or on wide scales.** Listing explodes: for mean 4, SD 1.5,
   n = 100 on 1–7, about 76,000 datasets at two decimals (rounding error
-  0.005), and about 6.1 million at one decimal (0.05). There, SPRITE gives examples,
-  and absences of shapes can come only from `beyond_single_peak`.
+  0.005), and about 6.1 million at one decimal (0.05). There, SPRITE gives examples.
+  Whether any dataset is single-peaked still comes from `beyond_single_peak`
+  and, exactly, from `closure_count_details`; absences of the other shapes
+  cannot be shown.
 
 ## Suggested order
 
