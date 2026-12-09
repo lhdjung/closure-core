@@ -133,6 +133,8 @@ horns_line <- function(mean, k) {
   flag also works for SPRITE and for truncated runs. Neither of those can rule
   out a shape by itself, because neither sees every sample. The flag is set
   only when samples were found: without any, there is no shape to infer.
+  It says that the data had a dip, not how deep: in nearly flat data the dip
+  can be a single observation, and the data was then, in plain terms, uniform.
 - **The line at a given mean is Navard, Seaman and Young's (1993) $B_\mu$,**
   in horns units. They prove it only under side conditions; this document
   proves it for every unimodal distribution and every mean.
