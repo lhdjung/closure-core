@@ -1279,28 +1279,6 @@ impl ClosureSearchContext {
     }
 }
 
-/// Count initial combinations with replacement
-///
-/// Computes the number of sorted combinations of length `depth` from
-/// `scale_min..=scale_max`, i.e., the multiset coefficient
-/// C(range_size + depth - 1, depth).
-/// # Arguments
-/// * `scale_min` - The minimum value of the scale.
-/// * `scale_max` - The maximum value of the scale.
-/// * `depth` - The length of each combination.
-/// # Returns
-/// The total number of unique combinations.
-pub fn count_initial_combinations(scale_min: i32, scale_max: i32, depth: usize) -> i64 {
-    let range_size = (scale_max - scale_min + 1) as i64;
-    // C(range_size + depth - 1, depth) via iterative multiplication
-    let k = depth as i64;
-    let mut result: i64 = 1;
-    for i in 0..k {
-        result = result * (range_size + k - 1 - i) / (i + 1);
-    }
-    result
-}
-
 /// Calculate horns index for a frequency distribution
 fn calculate_horns(freqs: &[f64], scale_min: i32, scale_max: i32) -> f64 {
     let total: f64 = freqs.iter().sum();
@@ -4086,18 +4064,6 @@ mod tests {
         assert!((horns_at(&[1.0, 1.2, 1.4, 1.6, 1.8], &freqs) - reference).abs() < 1e-12);
 
         assert!((horns_uniform(5) - calculate_horns(&[1.0; 5], 1, 5)).abs() < 1e-12);
-    }
-
-    #[test]
-    fn test_count_initial_combinations() {
-        // Depth 2: C(3+1, 2) = 6, C(4+1, 2) = 10
-        assert_eq!(count_initial_combinations(1, 3, 2), 6);
-        assert_eq!(count_initial_combinations(1, 4, 2), 10);
-        // Depth 3: C(3+2, 3) = 10, C(4+2, 3) = 20
-        assert_eq!(count_initial_combinations(1, 3, 3), 10);
-        assert_eq!(count_initial_combinations(1, 4, 3), 20);
-        // Depth 1: C(range_size, 1) = range_size
-        assert_eq!(count_initial_combinations(1, 7, 1), 7);
     }
 
     #[test]
