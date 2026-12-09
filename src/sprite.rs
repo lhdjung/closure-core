@@ -28,10 +28,13 @@ const MAX_ATTEMPTS: usize = 100_000_000;
 #[cfg(test)]
 const DUST: f64 = 1e-12;
 /// Stop once this share of all draws are duplicates. Under uniform sampling
-/// that share estimates the fraction of the solution space already found, but
-/// SPRITE's random walk is not uniform, so it only says that the part of the
-/// space SPRITE tends to reach looks exhausted.
-const LP_COVERAGE_THRESHOLD: f64 = 0.99;
+/// that share would estimate the fraction of the solution space already
+/// found, but SPRITE's random walk is not uniform, so it only says that the
+/// part of the space SPRITE tends to reach looks exhausted. On 1..=5 with n
+/// from 5 to 40 and both rounding errors 0.05, runs without `stop_after`
+/// found a median 80% of the samples CLOSURE lists where it lists at least
+/// five, and 43% at the tenth percentile.
+const DUPLICATE_RATE_STOP: f64 = 0.99;
 /// Fewest successful draws before the duplicate rate may stop a search. On a
 /// small space the rate passes the threshold after a few hundred draws: with
 /// two samples SPRITE reaches once in 200 draws, one run in five missed one.
@@ -993,14 +996,13 @@ fn find_distributions_all_streaming<U>(
             break;
         }
 
-        // Lincoln-Petersen coverage estimate (same formula as non-streaming path):
-        // duplicate_rate = c_dup / total_draws converges to n_found / N_total under
-        // uniform sampling, so it directly estimates the fraction of the space covered.
+        // Stop on the duplicate rate, as the non-streaming path does; see
+        // `DUPLICATE_RATE_STOP` for what it does and does not say.
         let n_found = unique_distributions.lock().unwrap().len() as f64;
         let total_draws = n_found + cum_dup as f64;
         if n_found > 0.0 && total_draws >= MIN_DRAWS as f64 {
             let duplicate_rate = cum_dup as f64 / total_draws;
-            if duplicate_rate >= LP_COVERAGE_THRESHOLD {
+            if duplicate_rate >= DUPLICATE_RATE_STOP {
                 if config.show_progress {
                     eprintln!(
                         "Warning: Duplicate rate {:.1}%: the distributions SPRITE reaches look exhausted ({} unique). Stopping search.",
@@ -1086,15 +1088,13 @@ where
             break;
         }
 
-        // Lincoln-Petersen coverage estimate:
-        // Under uniform sampling, the duplicate rate c_dup / total_draws converges to
-        // n_found / N_total, so it directly estimates the fraction of the space covered.
-        // Stop when duplicate_rate >= LP_COVERAGE_THRESHOLD (default 0.99).
+        // Stop on the duplicate rate; see `DUPLICATE_RATE_STOP` for what it
+        // does and does not say.
         let n_found = unique_distributions.len() as f64;
         let total_draws = n_found + cumulative_duplicates as f64;
         if n_found > 0.0
             && total_draws >= MIN_DRAWS as f64
-            && cumulative_duplicates as f64 / total_draws >= LP_COVERAGE_THRESHOLD
+            && cumulative_duplicates as f64 / total_draws >= DUPLICATE_RATE_STOP
         {
             break;
         }
