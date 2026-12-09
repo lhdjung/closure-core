@@ -1707,7 +1707,9 @@ fn sprite_accepts_a_mean_past_the_scale_within_its_rounding() {
     )
     .unwrap();
     assert_eq!(sprite.results.len(), 1);
-    assert!(closure_core::sprite_parallel::<f64, i32>(
+    // Past the rounding no sample exists, which SPRITE proves, as CLOSURE
+    // finds none.
+    let beyond = closure_core::sprite_parallel::<f64, i32>(
         5.006,
         0.0,
         5,
@@ -1722,7 +1724,8 @@ fn sprite_accepts_a_mean_past_the_scale_within_its_rounding() {
         Some(1),
         None,
     )
-    .is_err());
+    .unwrap();
+    assert!(beyond.results.is_empty() && beyond.modality_shapes.exhaustive);
 }
 
 #[test]
@@ -1798,4 +1801,48 @@ fn sprite_restricts_no_values_by_default() {
     )
     .unwrap();
     assert_eq!(results.results.sample(0), vec![300; 10]);
+}
+
+#[test]
+fn sprite_and_closure_treat_inputs_that_fit_no_sample_alike() {
+    use closure_core::{sprite_parallel, RestrictionsOption};
+
+    let sprite = |mean: f64, sd: f64| {
+        sprite_parallel::<f64, i32>(
+            mean,
+            sd,
+            10,
+            1,
+            5,
+            0.05,
+            0.05,
+            1,
+            None,
+            RestrictionsOption::Null,
+            None,
+            None,
+            None,
+        )
+    };
+    let closure = |mean: f64, sd: f64| {
+        closure_parallel::<f64, i32>(mean, sd, 10, 1, 5, 0.05, 0.05, 1, None, None, None)
+    };
+
+    // A mean beyond the scale and an SD no sample reaches are findings about
+    // the reported numbers: no sample at all, and none missed. SPRITE used to
+    // reject the first as an input error, and left both marked as searches
+    // that may have missed samples.
+    for (mean, sd) in [(9.0, 1.0), (3.0, 3.0)] {
+        let (s, c) = (sprite(mean, sd).unwrap(), closure(mean, sd).unwrap());
+        assert!(s.results.is_empty() && c.results.is_empty());
+        assert!(s.modality_shapes.exhaustive && c.modality_shapes.exhaustive);
+    }
+
+    // Invalid input gets CLOSURE's error. SPRITE called a NaN mean "outside
+    // the [scale_min, scale_max] range".
+    let (s, c) = (sprite(f64::NAN, 1.0), closure(f64::NAN, 1.0));
+    assert_eq!(s.unwrap_err().to_string(), c.unwrap_err().to_string());
+
+    // A SPRITE run that finds samples is never exhaustive.
+    assert!(!sprite(3.0, 1.0).unwrap().modality_shapes.exhaustive);
 }

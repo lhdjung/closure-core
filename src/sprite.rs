@@ -1,6 +1,5 @@
 //! Creating a space to experiment with a Rust translation of SPRITE
 
-use crate::sample_counts::MAX_ABS_SCALE;
 use crate::sprite_types::{OccurrenceConstraints, RestrictionsMinimum, RestrictionsOption};
 use crate::{
     counts_to_result_list, FloatType, IntegerType, ParameterError, ParquetConfig,
@@ -122,41 +121,27 @@ where
     T: FloatType,
     U: IntegerType,
 {
-    // Convert scale values to i32 for range checking and compatibility with existing logic
-    let (Some(scale_min_i32), Some(scale_max_i32)) = (U::to_i32(&scale_min), U::to_i32(&scale_max))
-    else {
-        return Err(ParameterError::InputValidation(
-            "scale_min and scale_max must fit in an i32".to_string(),
-        ));
-    };
-
-    if scale_min_i32 >= scale_max_i32 {
-        return Err(ParameterError::InputValidation(
-            "scale_max must be greater than scale_min".to_string(),
-        ));
-    }
-    // The output grid keys values in hundredths as an i32; past this a
-    // `U` wider than i32 passed every check below and the grid panicked.
-    if scale_min_i32 < -MAX_ABS_SCALE || scale_max_i32 > MAX_ABS_SCALE {
-        return Err(ParameterError::InputValidation(
-            "scale values must lie within ±21,474,836".to_string(),
-        ));
-    }
-
-    // The rounding errors are the acceptance tolerances; the internal grid
-    // resolution is only derived from them.
-    let re_mean = T::to_f64(&rounding_error_mean).unwrap_or(f64::NAN);
-    let re_sd = T::to_f64(&rounding_error_sd).unwrap_or(f64::NAN);
-    let sd_f64 = T::to_f64(&sd).unwrap_or(f64::NAN);
-    // `>= 0.0` alone let an infinite SD or tolerance through.
-    if ![re_mean, re_sd, sd_f64]
-        .iter()
-        .all(|x| x.is_finite() && *x >= 0.0)
-    {
-        return Err(ParameterError::InputValidation(
-            "sd and the rounding errors must be finite and not negative".to_string(),
-        ));
-    }
+    // The checks CLOSURE runs on the same inputs, with the same errors: `n`
+    // at least 2, a scale of at least two values within ±21,474,836 (the
+    // output grid keys values in hundredths as an i32), and a finite mean, SD
+    // and rounding errors, none of them negative.
+    crate::ClosureInputs::new(
+        mean,
+        sd,
+        n,
+        scale_min,
+        scale_max,
+        rounding_error_mean,
+        rounding_error_sd,
+    )?;
+    let to_i32 = |v: &U| U::to_i32(v).expect("the scale was validated");
+    let (scale_min_i32, scale_max_i32) = (to_i32(&scale_min), to_i32(&scale_max));
+    let to_f64 = |x: &T| T::to_f64(x).expect("the inputs were validated");
+    let (re_mean, re_sd, sd_f64) = (
+        to_f64(&rounding_error_mean),
+        to_f64(&rounding_error_sd),
+        to_f64(&sd),
+    );
     // Grid values are keyed and reported in hundredths of a scale point, so
     // more than 100 items would put neighbouring values on the same key.
     if !(1..=100).contains(&items) {
@@ -190,19 +175,8 @@ where
         ));
     }
 
-    // Check mean is in range
-    let mean_f64 = T::to_f64(&mean).unwrap();
-    let scale_min_f64 = U::to_f64(&scale_min).unwrap();
-    let scale_max_f64 = U::to_f64(&scale_max).unwrap();
-    // Within the rounding error, as CLOSURE accepts: 5.004 ± 0.005 on 1..=5
-    // admits the sample of all 5s.
-    if !(mean_f64 + re_mean >= scale_min_f64 && mean_f64 - re_mean <= scale_max_f64) {
-        return Err(ParameterError::InputValidation(
-            "Mean is outside the [scale_min, scale_max] range, even allowing for its \
-             rounding error."
-                .to_string(),
-        ));
-    }
+    // A mean beyond the scale is no input error: like CLOSURE, SPRITE then
+    // finds that no sample exists, in `feasibility`.
 
     // Handle restrictions
     let restrictions_exact = restrictions_exact.unwrap_or_default();
@@ -229,12 +203,7 @@ where
         }
     }
 
-    let n_usize = U::to_usize(&n).unwrap_or(0);
-    if n_usize < 2 {
-        return Err(ParameterError::InputValidation(
-            "n must be at least 2".to_string(),
-        ));
-    }
+    let n_usize = U::to_usize(&n).expect("n was validated");
     // Every attempt holds the n values of its sample, so n near `i32::MAX`
     // asked for gigabytes per thread and aborted when the allocation failed.
     if n_usize > crate::MAX_LISTING_N {
@@ -344,7 +313,7 @@ where
         .iter()
         .map(|v| to_i64(v).pow(2))
         .sum();
-    let mean_f64 = T::to_f64(&mean).unwrap_or(f64::NAN);
+    let mean_f64 = to_f64(&mean);
     let units = scale_factor as f64;
     let (re_mean, re_sd) = crate::widened_for_precision::<T>(mean_f64, sd_f64, re_mean, re_sd);
     let bounds = SearchBounds::new(
@@ -715,11 +684,14 @@ where
     let beyond_single_peak = params.beyond_single_peak(grid.len());
     let counts = find_distributions_all_internal(&params, grid, stop_after);
 
-    // Calculate all statistics using the shared function from lib.rs SPRITE
+    // Calculate all statistics using the shared function from lib.rs. SPRITE
     // searches the solution space at random rather than enumerating it, so a
-    // shape it never generated has not been ruled out.
+    // shape it never generated has not been ruled out. The exception is an
+    // input `feasibility` proved no sample meets: its empty result is
+    // complete, as CLOSURE's would be.
+    let exhaustive = params.infeasible.is_some();
     let sprite_results: ResultListFromMeanSdN<U> =
-        counts_to_result_list(counts, false, &thresholds, beyond_single_peak);
+        counts_to_result_list(counts, exhaustive, &thresholds, beyond_single_peak);
 
     // Write to Parquet if configured
     if let Some(config) = parquet_config {
@@ -888,14 +860,14 @@ where
 
     // Write statistics files, even when nothing was found, so a reader always
     // finds a complete result set. SPRITE never enumerates the space
-    // exhaustively.
+    // exhaustively, but an input proved to admit no sample has none to miss.
     write_streaming_statistics(
         &base_path,
         &all_horns,
         n_usize,
         &grid,
         final_freq_state,
-        false,
+        params.infeasible.is_some(),
         &thresholds,
         params.beyond_single_peak(grid.len()),
     )?;

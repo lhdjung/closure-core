@@ -47,7 +47,10 @@
 //!   cannot all be true of one dataset on this scale, much like a failed GRIM
 //!   test. This is the only sense in which the crate calls anything
 //!   impossible, and it is about the reported numbers, not about any shape.
-//!   Every shape query then answers `None`.
+//!   Every shape query then answers `None`. An empty SPRITE result shows
+//!   this only if it is marked exhaustive, which SPRITE does when it proves
+//!   before searching that no sample exists; otherwise it may have missed
+//!   samples.
 //! - **Shape inference.** If samples exist and the search found all of them,
 //!   the original data is one of them (provided the reported statistics are
 //!   right). So if every sample is flat, the original data was flat; if none
