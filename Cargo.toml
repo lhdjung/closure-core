@@ -10,9 +10,9 @@ readme = "README.md"
 
 
 [dependencies]
-arrow = "55.1.0"
+arrow = { version = "55.1.0", optional = true }
 num = "0.4.3"
-parquet = "55.1.0"
+parquet = { version = "55.1.0", optional = true }
 rand = "0.9.1"
 rayon = "1.8"
 strum = "0.26"
@@ -26,8 +26,26 @@ path = "src/bin/test-harness.rs"
 required-features = ["test-harness"]
 
 
+# Both read the Parquet files a run writes.
+[[test]]
+name = "regressions"
+required-features = ["parquet"]
+
+[[test]]
+name = "shape_sweep"
+required-features = ["parquet"]
+
+[[example]]
+name = "benchmark_streaming"
+required-features = ["parquet"]
+
+
 [features]
-default = []
+default = ["parquet"]
+# Writing results to Parquet files: ParquetConfig, the streaming functions and
+# the SampleFormat writers. Without it the crate computes results in memory
+# only, and builds without arrow and parquet.
+parquet = ["dep:arrow", "dep:parquet"]
 test-harness = ["dep:csv", "dep:indicatif"]
 
 [dependencies.csv]

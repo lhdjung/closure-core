@@ -2,6 +2,20 @@
 //! the streaming CLOSURE search that feeds them.
 
 use super::*;
+use crate::modality::ShapeClass;
+use arrow::array::{
+    ArrayRef, BooleanArray, Float64Array, Int32Array, Int32Builder, ListBuilder, StringArray,
+    UInt32Array, UInt64Array,
+};
+use arrow::datatypes::{DataType, Field, Schema};
+use arrow::record_batch::RecordBatch;
+use parquet::arrow::ArrowWriter;
+use parquet::file::properties::WriterProperties;
+use std::collections::HashMap;
+use std::fs::File;
+use std::sync::mpsc::channel;
+use std::sync::{Arc, Mutex};
+use std::thread;
 
 /// Configuration for streaming mode
 /// Used with `closure_parallel_streaming()` for memory-efficient processing

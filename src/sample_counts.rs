@@ -18,22 +18,25 @@
 //!   that touches the format is a provided method, so techniques cannot drift
 //!   apart in how they write results.
 
-use std::fs::File;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::mpsc::Receiver;
-use std::sync::Arc;
-use std::thread::{self, JoinHandle};
-
-use arrow::array::{
-    ArrayRef, Float64Array, Int32Array, StringArray, UInt16Array, UInt32Array, UInt8Array,
-};
-use arrow::datatypes::{DataType, Field, Schema};
-use arrow::record_batch::RecordBatch;
 use num::NumCast;
-use parquet::arrow::ArrowWriter;
-use parquet::file::properties::WriterProperties;
 
-use crate::{IntegerType, ParquetConfig, ResultListFromMeanSdN};
+use crate::IntegerType;
+#[cfg(feature = "parquet")]
+use {
+    crate::{ParquetConfig, ResultListFromMeanSdN},
+    arrow::array::{
+        ArrayRef, Float64Array, Int32Array, StringArray, UInt16Array, UInt32Array, UInt8Array,
+    },
+    arrow::datatypes::{DataType, Field, Schema},
+    arrow::record_batch::RecordBatch,
+    parquet::arrow::ArrowWriter,
+    parquet::file::properties::WriterProperties,
+    std::fs::File,
+    std::sync::atomic::{AtomicUsize, Ordering},
+    std::sync::mpsc::Receiver,
+    std::sync::Arc,
+    std::thread::{self, JoinHandle},
+};
 
 /// Version stamp written into `format.parquet`.
 ///
@@ -429,6 +432,7 @@ impl SampleCounts {
     }
 }
 
+#[cfg(feature = "parquet")]
 /// Arrow type for a count column given the sample size.
 ///
 /// Counts are bounded by `n`, so most result sets fit in a byte per value
@@ -443,6 +447,7 @@ pub fn count_data_type(n: usize) -> DataType {
     }
 }
 
+#[cfg(feature = "parquet")]
 /// Schema of `counts.parquet`: one column per grid value, then `horns`.
 ///
 /// There is deliberately no `id` column. A sample's id is its row number, and
@@ -458,6 +463,7 @@ pub fn counts_schema(grid: &ValueGrid, n: usize) -> Arc<Schema> {
     Arc::new(Schema::new(fields))
 }
 
+#[cfg(feature = "parquet")]
 /// Build one column array from a flat row-major count buffer.
 fn count_column(data: &[u32], k: usize, col: usize, count_type: &DataType) -> ArrayRef {
     let values = data.iter().skip(col).step_by(k).copied();
@@ -468,6 +474,7 @@ fn count_column(data: &[u32], k: usize, col: usize, count_type: &DataType) -> Ar
     }
 }
 
+#[cfg(feature = "parquet")]
 /// Assemble a `counts.parquet` batch from a flat row-major count buffer.
 ///
 /// `horns` must have one entry per row in `data`.
@@ -498,6 +505,7 @@ pub fn counts_record_batch(
     RecordBatch::try_new(counts_schema(grid, n), arrays).map_err(|e| e.into())
 }
 
+#[cfg(feature = "parquet")]
 /// Create the Parquet writer for `counts.parquet`.
 pub fn create_counts_writer(
     file_path: &str,
@@ -513,6 +521,7 @@ pub fn create_counts_writer(
     )?)
 }
 
+#[cfg(feature = "parquet")]
 /// Write `scale_values.parquet`: the authoritative mapping from count column to
 /// scale value.
 pub fn write_scale_values_parquet(
@@ -545,6 +554,7 @@ pub fn write_scale_values_parquet(
     Ok(())
 }
 
+#[cfg(feature = "parquet")]
 /// Write `format.parquet`: a single row describing the layout of the other
 /// files, so a reader can tell version 2 from version 1 without guessing.
 pub fn write_format_parquet(
@@ -586,6 +596,7 @@ pub fn write_format_parquet(
     Ok(())
 }
 
+#[cfg(feature = "parquet")]
 /// Batching writer for `counts.parquet`, used by the streaming paths.
 ///
 /// Rows are buffered until `batch_size` of them have arrived, then flushed as
@@ -601,6 +612,7 @@ pub struct CountsFileWriter {
     total_written: usize,
 }
 
+#[cfg(feature = "parquet")]
 impl CountsFileWriter {
     /// Open `counts.parquet` under `base_path`.
     pub fn create(
@@ -659,6 +671,7 @@ impl CountsFileWriter {
     }
 }
 
+#[cfg(feature = "parquet")]
 /// Batching writer for the version 1 layout: `sample.parquet` with one column
 /// per position, plus `horns.parquet`.
 ///
@@ -672,6 +685,7 @@ struct LegacySampleWriter {
     horns_buffer: Vec<f64>,
 }
 
+#[cfg(feature = "parquet")]
 impl LegacySampleWriter {
     fn create(
         base_path: &str,
@@ -748,6 +762,7 @@ pub trait SampleFormat<U: IntegerType> {
         SampleCounts::new(Self::value_grid(scale_min, scale_max, items), n)
     }
 
+    #[cfg(feature = "parquet")]
     /// Write the two files that describe the layout: the column-to-value key
     /// and the format stamp.
     fn write_grid_files(
@@ -764,6 +779,7 @@ pub trait SampleFormat<U: IntegerType> {
         )
     }
 
+    #[cfg(feature = "parquet")]
     /// Create the streaming writer for `counts.parquet`.
     fn counts_writer(
         base_path: &str,
@@ -773,6 +789,7 @@ pub trait SampleFormat<U: IntegerType> {
         create_counts_writer(&format!("{}counts.parquet", base_path), grid, n)
     }
 
+    #[cfg(feature = "parquet")]
     /// Assemble one `counts.parquet` batch.
     fn counts_batch(
         grid: &ValueGrid,
@@ -783,6 +800,7 @@ pub trait SampleFormat<U: IntegerType> {
         counts_record_batch(grid, n, data, horns)
     }
 
+    #[cfg(feature = "parquet")]
     /// Write a complete counts table in one pass: the grid files plus
     /// `counts.parquet` in batches of `batch_size` rows.
     fn write_counts(
@@ -812,6 +830,7 @@ pub trait SampleFormat<U: IntegerType> {
         Ok(())
     }
 
+    #[cfg(feature = "parquet")]
     /// Open a batching writer for `counts.parquet` and write the grid files
     /// that go with it. Used by the streaming paths.
     fn counts_file_writer(
@@ -824,6 +843,7 @@ pub trait SampleFormat<U: IntegerType> {
         CountsFileWriter::create(base_path, grid, n, batch_size)
     }
 
+    #[cfg(feature = "parquet")]
     /// Spawn the writer thread that drains `rx` to disk.
     ///
     /// The thread owns every decision about what the sample files look like,
@@ -853,6 +873,7 @@ pub trait SampleFormat<U: IntegerType> {
         })
     }
 
+    #[cfg(feature = "parquet")]
     /// The body of [`Self::spawn_streaming_writer`]'s thread.
     fn drain_to_disk(
         base_path: &str,
@@ -938,6 +959,7 @@ pub trait SampleFormat<U: IntegerType> {
         Ok(total_written)
     }
 
+    #[cfg(feature = "parquet")]
     /// Write a complete in-memory result list to `base_path`.
     ///
     /// This is the whole of memory-mode output: the samples in whichever
@@ -1050,6 +1072,7 @@ mod tests {
         assert_eq!(table.sample_at::<i32>(1), vec![2, 2, 2, 2, 2]);
     }
 
+    #[cfg(feature = "parquet")]
     #[test]
     fn count_dtype_narrows_with_n() {
         assert_eq!(count_data_type(60), DataType::UInt8);
@@ -1058,6 +1081,7 @@ mod tests {
     }
 }
 
+#[cfg(feature = "parquet")]
 /// Format a count with a comma between each group of three digits, as in
 /// `1,969,965`, so large progress counts read at a glance.
 pub(crate) fn with_commas(n: usize) -> String {
@@ -1072,7 +1096,7 @@ pub(crate) fn with_commas(n: usize) -> String {
     out
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "parquet"))]
 mod with_commas_tests {
     #[test]
     fn groups_digits_in_threes() {

@@ -25,7 +25,10 @@
 //!
 //! # Output layout
 //!
-//! One directory per run, written identically by CLOSURE and SPRITE:
+//! One directory per run, written identically by CLOSURE and SPRITE. Writing
+//! files needs the `parquet` feature, which is on by default; without it the
+//! crate builds without arrow and parquet and returns results in memory only.
+//!
 //!
 //! | File | Contents |
 //! |---|---|
@@ -118,26 +121,12 @@
 //! Most of the code was written by Claude 3.5, translating Python code by Nathanael Larigaldie.
 
 pub use crate::modality::ProminenceThresholds;
-use crate::modality::{ModalityShapes, ShapeAccumulator, ShapeClass};
+use crate::modality::{ModalityShapes, ShapeAccumulator};
 use crate::sample_counts::MAX_ABS_SCALE;
-use arrow::array::{
-    ArrayRef, BooleanArray, Float64Array, Int32Array, Int32Builder, ListBuilder, StringArray,
-    UInt32Array, UInt64Array,
-};
-use arrow::datatypes::{DataType, Field, Schema};
-use arrow::record_batch::RecordBatch;
 use num::{Float, FromPrimitive, Integer, NumCast, ToPrimitive};
-use parquet::arrow::ArrowWriter;
-use parquet::file::properties::WriterProperties;
 use rayon::prelude::*;
-use std::collections::HashMap;
-use std::fs::File;
 use std::marker::PhantomData;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::mpsc::channel;
-use std::sync::Arc;
-use std::sync::Mutex;
-use std::thread;
 use strum::{EnumCount, IntoEnumIterator};
 use strum_macros::{EnumCount as EnumCountMacro, EnumIter, IntoStaticStr};
 
@@ -153,18 +142,24 @@ use thiserror::Error;
 
 mod count;
 pub mod modality;
+#[cfg(feature = "parquet")]
 mod parquet_output;
 pub mod sample_counts;
 mod sprite;
 mod sprite_types;
 
+#[cfg(feature = "parquet")]
 use parquet_output::*;
+#[cfg(feature = "parquet")]
 pub use parquet_output::{closure_parallel_streaming, StreamingConfig, StreamingResult};
 
 pub use count::{closure_count, closure_count_details, CountDetails, CountTable};
+#[cfg(feature = "parquet")]
 pub use sample_counts::{
-    count_data_type, counts_record_batch, counts_schema, create_counts_writer, OutputFormat,
-    SampleCounts, SampleFormat, ValueGrid, OUTPUT_FORMAT_VERSION,
+    count_data_type, counts_record_batch, counts_schema, create_counts_writer,
+};
+pub use sample_counts::{
+    OutputFormat, SampleCounts, SampleFormat, ValueGrid, OUTPUT_FORMAT_VERSION,
 };
 
 #[derive(Debug, Error)]
@@ -215,7 +210,9 @@ pub struct Summary<T, U> {
 }
 
 // Re-export sprite types needed for the public API
-pub use sprite::{sprite_parallel, sprite_parallel_streaming, Sprite};
+#[cfg(feature = "parquet")]
+pub use sprite::sprite_parallel_streaming;
+pub use sprite::{sprite_parallel, Sprite};
 pub use sprite_types::{RestrictionsMinimum, RestrictionsOption};
 
 /// Unified trait for sample reconstruction techniques (CLOSURE, SPRITE, etc.)
@@ -232,6 +229,7 @@ pub trait Technique<T: FloatType, U: IntegerType + 'static>: SampleFormat<U> {
         prominence: Option<ProminenceThresholds>,
     ) -> Result<ResultListFromMeanSdN<U>, ParameterError>;
 
+    #[cfg(feature = "parquet")]
     fn run_streaming(
         &mut self,
         summary: Summary<T, U>,
@@ -261,6 +259,7 @@ impl<T: FloatType, U: IntegerType + 'static> Technique<T, U> for Closure {
         closure_parallel(summary, parquet_config, stop_after, prominence)
     }
 
+    #[cfg(feature = "parquet")]
     fn run_streaming(
         &mut self,
         summary: Summary<T, U>,
@@ -273,7 +272,9 @@ impl<T: FloatType, U: IntegerType + 'static> Technique<T, U> for Closure {
 }
 
 /// Configuration for Parquet output in memory mode
-/// Used with `closure_parallel()` to optionally save results while returning them
+/// Used with `closure_parallel()` to optionally save results while returning them.
+/// Writing needs the `parquet` feature, which is on by default; without it,
+/// passing a config is an [`ParameterError::Output`] error.
 pub struct ParquetConfig {
     pub file_path: String,
     pub batch_size: usize,
@@ -2024,15 +2025,37 @@ where
 
     // Write to Parquet if configured
     if let Some(config) = parquet_config {
-        <Closure as SampleFormat<U>>::write_result_list(
-            &normalize_base_path(&config.file_path),
-            &closure_results,
-            &config,
-        )
-        .map_err(output_error)?;
+        write_parquet::<Closure, U>(&config, &closure_results)?;
     }
 
     Ok(closure_results)
+}
+
+/// Write an in-memory result list where `config` says, in the layout every
+/// technique shares; see [`SampleFormat`]. Without the `parquet` feature
+/// there is nothing to write with, which is an error rather than a silent
+/// no-op.
+#[cfg_attr(not(feature = "parquet"), allow(clippy::extra_unused_type_parameters))]
+pub(crate) fn write_parquet<F, U>(
+    config: &ParquetConfig,
+    results: &ResultListFromMeanSdN<U>,
+) -> Result<(), ParameterError>
+where
+    F: SampleFormat<U>,
+    U: IntegerType + 'static,
+{
+    #[cfg(feature = "parquet")]
+    return F::write_result_list(&normalize_base_path(&config.file_path), results, config)
+        .map_err(output_error);
+    #[cfg(not(feature = "parquet"))]
+    {
+        let _ = (config, results);
+        Err(ParameterError::Output(
+            "closure-core was built without the `parquet` feature, so it cannot write Parquet \
+             files"
+                .to_string(),
+        ))
+    }
 }
 
 /// The caller's cutoffs, or the defaults, once they have passed
@@ -2259,7 +2282,10 @@ fn closure_branch_deep(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder;
+    #[cfg(feature = "parquet")]
+    use {
+        crate::modality::ShapeClass, parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder,
+    };
 
     #[test]
     fn the_relative_slack_keeps_a_large_bound_hit_exactly() {
@@ -2522,6 +2548,7 @@ mod tests {
         assert_eq!(single_peak_m2n_max_at(5_000, 7, 0, 30_000), None);
     }
 
+    #[cfg(feature = "parquet")]
     #[test]
     fn an_empty_output_path_is_the_current_directory() {
         // Appending a separator turned "" into "/", the filesystem root.
@@ -2530,6 +2557,7 @@ mod tests {
         assert_eq!(normalize_base_path("out/"), "out/");
     }
 
+    #[cfg(feature = "parquet")]
     /// Column names of a Parquet file, in order.
     fn parquet_columns(path: &str) -> Vec<String> {
         let file = std::fs::File::open(path).unwrap_or_else(|e| panic!("{path}: {e}"));
@@ -2542,6 +2570,7 @@ mod tests {
             .collect()
     }
 
+    #[cfg(feature = "parquet")]
     /// Total number of rows in a Parquet file.
     fn parquet_rows(path: &str) -> usize {
         let file = std::fs::File::open(path).unwrap_or_else(|e| panic!("{path}: {e}"));
@@ -2619,6 +2648,7 @@ mod tests {
         assert_eq!(forward, medoid_naive(&rows));
     }
 
+    #[cfg(feature = "parquet")]
     #[test]
     fn modality_tables_reach_disk_with_conditional_bounds() {
         let dir = std::env::temp_dir().join("closure_modality_parquet");
@@ -2751,6 +2781,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "parquet")]
     #[test]
     fn closure_and_sprite_write_the_same_layout() {
         let closure_dir = "test_format_closure";
@@ -2853,6 +2884,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "parquet")]
     #[test]
     fn both_layouts_describe_the_same_samples() {
         let dir = "test_format_both";
@@ -3065,6 +3097,39 @@ mod tests {
         assert_eq!(max_count, n_values);
     }
 
+    #[cfg(not(feature = "parquet"))]
+    #[test]
+    fn writing_without_the_parquet_feature_is_an_error() {
+        let summary = Summary {
+            mean: 3.0,
+            sd: 1.0,
+            n: 5,
+            scale_min: 1,
+            scale_max: 5,
+            rounding_error_mean: 0.05,
+            rounding_error_sd: 0.05,
+        };
+        let config = || Some(ParquetConfig::new("unwritten/", 100));
+        assert!(matches!(
+            closure_parallel::<f64, i32>(summary, config(), None, None),
+            Err(ParameterError::Output(_))
+        ));
+        assert!(matches!(
+            sprite_parallel::<f64, i32>(
+                summary,
+                1,
+                None,
+                RestrictionsOption::Null,
+                config(),
+                Some(1),
+                None
+            ),
+            Err(ParameterError::Output(_))
+        ));
+        assert!(!std::path::Path::new("unwritten").exists());
+    }
+
+    #[cfg(feature = "parquet")]
     #[test]
     fn test_closure_parallel_with_file() {
         // Test with Parquet output
@@ -3120,6 +3185,7 @@ mod tests {
         let _ = std::fs::remove_dir_all("test_output");
     }
 
+    #[cfg(feature = "parquet")]
     #[test]
     fn test_closure_parallel_streaming_separate_files() {
         // Test streaming mode with separate files
@@ -3174,6 +3240,7 @@ mod tests {
         let _ = std::fs::remove_dir_all("test_streaming");
     }
 
+    #[cfg(feature = "parquet")]
     #[test]
     fn test_streaming_with_stop_after_and_large_batch() {
         // Mimics the unsum R package scenario: stop_after=5, batch_size=1000
@@ -3227,6 +3294,7 @@ mod tests {
         let _ = std::fs::remove_dir_all("test_streaming_unsum");
     }
 
+    #[cfg(feature = "parquet")]
     #[test]
     fn test_streaming_large_n_no_stop_after() {
         // Tests the main parallel path (not the small-limit sequential path)

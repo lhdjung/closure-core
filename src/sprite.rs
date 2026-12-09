@@ -3,19 +3,24 @@
 use crate::sprite_types::{OccurrenceConstraints, RestrictionsMinimum, RestrictionsOption};
 use crate::{
     counts_to_result_list, FloatType, IntegerType, ParameterError, ParquetConfig,
-    ProminenceThresholds, ResultListFromMeanSdN, SampleCounts, SampleFormat, SearchBounds,
-    StreamingConfig, StreamingFrequencyState, StreamingResult, Summary, ValueGrid, MAX_GRID_WIDTH,
+    ProminenceThresholds, ResultListFromMeanSdN, SampleCounts, SampleFormat, SearchBounds, Summary,
+    ValueGrid, MAX_GRID_WIDTH,
 };
+#[cfg(feature = "parquet")]
+use crate::{StreamingConfig, StreamingFrequencyState, StreamingResult};
 use num::NumCast;
 use rand::prelude::*;
 use rayon::prelude::*;
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::{Arc, Mutex};
-
-use std::sync::atomic::{AtomicU64, AtomicUsize};
-use std::sync::mpsc::channel;
-use std::thread;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+#[cfg(feature = "parquet")]
+use std::{
+    sync::atomic::{AtomicU32, AtomicU64, AtomicUsize},
+    sync::mpsc::channel,
+    sync::Mutex,
+    thread,
+};
 
 const MAX_DELTA_LOOPS_LOWER: u32 = 20_000;
 /// The SD loop limit's floor for its upper end; see [`loop_limits`].
@@ -544,6 +549,7 @@ impl<T: FloatType, U: IntegerType + 'static> crate::Technique<T, U> for Sprite {
         )
     }
 
+    #[cfg(feature = "parquet")]
     fn run_streaming(
         &mut self,
         summary: Summary<T, U>,
@@ -662,17 +668,13 @@ where
 
     // Write to Parquet if configured
     if let Some(config) = parquet_config {
-        <Sprite as SampleFormat<U>>::write_result_list(
-            &crate::normalize_base_path(&config.file_path),
-            &sprite_results,
-            &config,
-        )
-        .map_err(crate::output_error)?;
+        crate::write_parquet::<Sprite, U>(&config, &sprite_results)?;
     }
 
     Ok(sprite_results)
 }
 
+#[cfg(feature = "parquet")]
 /// SPRITE streaming API: Generate distributions and stream to Parquet files
 ///
 /// This is the SPRITE equivalent of `closure_parallel_streaming()`. It finds distributions
@@ -825,6 +827,7 @@ where
     })
 }
 
+#[cfg(feature = "parquet")]
 /// Find distributions using streaming approach (parallelized with rayon)
 #[allow(clippy::too_many_arguments)]
 fn find_distributions_all_streaming<U>(
@@ -1579,6 +1582,7 @@ fn std_dev(data: &[f64]) -> Option<f64> {
 #[cfg(test)]
 pub mod tests {
     use super::*;
+    #[cfg(feature = "parquet")]
     use crate::OutputFormat;
 
     /// The acceptance rule, as a test would state it: inclusive, with the
@@ -1715,6 +1719,7 @@ pub mod tests {
         }
     }
 
+    #[cfg(feature = "parquet")]
     #[test]
     fn test_sprite_parallel_streaming() {
         use parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder;
@@ -1849,6 +1854,7 @@ pub mod tests {
         let _ = std::fs::remove_dir_all("test_sprite_streaming");
     }
 
+    #[cfg(feature = "parquet")]
     #[test]
     fn test_sprite_parallel_with_parquet() {
         // Test in-memory mode with optional Parquet output
