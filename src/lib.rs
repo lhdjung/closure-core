@@ -120,6 +120,11 @@
 //!
 //! Most of the code was written by Claude 3.5, translating Python code by Nathanael Larigaldie.
 
+/// Compiles and runs the README's example with the doctests.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct ReadmeDoctests;
+
 pub use crate::modality::ProminenceThresholds;
 use crate::modality::{ModalityShapes, ShapeAccumulator};
 use crate::sample_counts::MAX_ABS_SCALE;

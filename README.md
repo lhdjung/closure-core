@@ -12,25 +12,31 @@ Most of the code was written by Claude 3.5, translating Python code by Nathanael
 
 Enter summary data reported in a paper and call `closure_parallel()`.
 
-```
-let mean = 5.0;
-let sd = 2.78;
-let n = 30;
-let scale_min = 1;
-let scale_max = 7;
-let rounding_error_mean = 0.005;
-let rounding_error_sd = 0.005;
+```rust
+use closure_core::{closure_parallel, Summary};
 
-closure_parallel(
-    mean,
-    sd,
-    n,
-    scale_min,
-    scale_max,
-    rounding_error_mean,
-    rounding_error_sd,
-)
+let summary = Summary {
+    mean: 5.0,
+    sd: 2.78,
+    n: 30,
+    scale_min: 1,
+    scale_max: 7,
+    rounding_error_mean: 0.005,
+    rounding_error_sd: 0.005,
+};
+
+// No Parquet output, no limit on the number of samples, default shape cutoffs
+let results = closure_parallel(summary, None, None, None).unwrap();
+println!("{} samples", results.results.len());
 ```
+
+To count the samples without listing them, call `closure_count(summary)`.
+
+## Features
+
+- `parquet` (default): write results to Parquet files, in memory mode or
+  streaming. Without it the crate builds without arrow and parquet and
+  returns results in memory only.
 
 #### License
 
