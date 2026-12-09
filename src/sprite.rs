@@ -207,7 +207,7 @@ where
     // Handle restrictions
     let restrictions_exact = restrictions_exact.unwrap_or_default();
     let restrictions_minimum = match restrictions_minimum {
-        RestrictionsOption::Default => {
+        RestrictionsOption::RangeObserved => {
             Some(RestrictionsMinimum::from_range(scale_min_i32, scale_max_i32).extract())
         }
         RestrictionsOption::Opt(opt_map) => opt_map.map(|rm| rm.extract()),
@@ -409,7 +409,7 @@ where
 ///   those points it is convex, lowest where the free values average what
 ///   the fixed ones do. Without fixed responses it is `r (n − r)` for
 ///   `r = S mod n`. Ignoring them let mean 3, sd 0.005, n 20,000 on 1..=5
-///   with the default restrictions search for 6.6 s, though a 1 and a 5
+///   with the end-of-scale restrictions search for 6.6 s, though a 1 and a 5
 ///   among 3s already have an SD of 0.020.
 fn feasibility<U: IntegerType>(
     bounds: &SearchBounds,
@@ -642,8 +642,9 @@ impl<T: FloatType, U: IntegerType + 'static> crate::Technique<T, U> for Sprite {
 /// * `restrictions_exact` - Optional exact count requirements for specific
 ///   values, keyed in hundredths of a scale point (`300` is the value 3)
 /// * `restrictions_minimum` - Minimum count requirements, keyed the same way.
-///   [`RestrictionsOption::Default`] requires at least one response at each end
-///   of the scale; pass [`RestrictionsOption::Null`] for no minimum
+///   [`RestrictionsOption::Null`] (the default) sets none;
+///   [`RestrictionsOption::RangeObserved`] requires at least one response at
+///   each end of the scale
 /// * `parquet_config` - Optional configuration for writing results to Parquet files
 /// * `stop_after` - Optional maximum number of distributions to find
 /// * `prominence` - Cutoffs for the shape classification, as fractions of `n`.
@@ -663,7 +664,7 @@ impl<T: FloatType, U: IntegerType + 'static> crate::Technique<T, U> for Sprite {
 /// let results = sprite_parallel(
 ///     2.2_f64, 1.3_f64, 20, 1, 5,
 ///     0.05, 0.05, 1,
-///     None, RestrictionsOption::Default,
+///     None, RestrictionsOption::Null,
 ///     None, Some(5), None,
 /// ).unwrap();
 /// ```
@@ -760,8 +761,9 @@ where
 /// * `restrictions_exact` - Optional exact count requirements for specific
 ///   values, keyed in hundredths of a scale point (`300` is the value 3)
 /// * `restrictions_minimum` - Minimum count requirements, keyed the same way.
-///   [`RestrictionsOption::Default`] requires at least one response at each end
-///   of the scale; pass [`RestrictionsOption::Null`] for no minimum
+///   [`RestrictionsOption::Null`] (the default) sets none;
+///   [`RestrictionsOption::RangeObserved`] requires at least one response at
+///   each end of the scale
 /// * `config` - Streaming configuration (file path, batch size, progress reporting)
 /// * `stop_after` - Optional limit on number of distributions to find
 /// * `prominence` - Cutoffs for the shape classification, as fractions of `n`.
@@ -1692,7 +1694,7 @@ pub mod tests {
             0.05,    // rounding_error_sd (precision 1)
             1,       // items
             None,    // restrictions_exact
-            RestrictionsOption::Default,
+            RestrictionsOption::RangeObserved,
             None, // parquet_config
             Some(5),
             None, // stop_after (was n_distributions)
@@ -1718,7 +1720,7 @@ pub mod tests {
             0.05,    // rounding_error_sd (precision 1)
             1,       // items
             None,    // restrictions_exact
-            RestrictionsOption::Default,
+            RestrictionsOption::RangeObserved,
             None, // parquet_config
             Some(5),
             None, // stop_after
@@ -1765,7 +1767,7 @@ pub mod tests {
             rounding_error_sd,
             1,
             None,
-            RestrictionsOption::Default,
+            RestrictionsOption::RangeObserved,
             None, // parquet_config
             Some(target_runs),
             None, // stop_after
@@ -1824,7 +1826,7 @@ pub mod tests {
             rounding_error_sd,
             1,    // items
             None, // restrictions_exact
-            RestrictionsOption::Default,
+            RestrictionsOption::RangeObserved,
             config,
             Some(3),
             None, // stop_after - only generate 3 samples for faster testing
@@ -1944,7 +1946,7 @@ pub mod tests {
             0.05,    // rounding_error_sd (precision 1)
             1,       // items
             None,    // restrictions_exact
-            RestrictionsOption::Default,
+            RestrictionsOption::RangeObserved,
             Some(config), // parquet_config
             Some(5),
             None, // stop_after
@@ -2002,7 +2004,7 @@ pub mod tests {
             0.05,
             1,
             None,
-            RestrictionsOption::Default,
+            RestrictionsOption::RangeObserved,
             None,
             Some(10_000),
             None,

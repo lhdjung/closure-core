@@ -11,7 +11,7 @@ fn main() {
         0.05, // rounding_error_sd
         1,    // items
         None, // restrictions_exact
-        RestrictionsOption::Default,
+        RestrictionsOption::Null,
         None,    // parquet_config
         Some(5), // stop_after
         None,    // prominence

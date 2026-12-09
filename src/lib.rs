@@ -3938,7 +3938,7 @@ mod tests {
             0.05,
             1,
             None,
-            RestrictionsOption::Default,
+            RestrictionsOption::RangeObserved,
             Some(ParquetConfig::new(format!("{sprite_dir}/"), 100)),
             Some(20),
             None,

@@ -118,7 +118,7 @@ fn main() {
                 c.re_sd,
                 1,
                 None,
-                RestrictionsOption::Default,
+                RestrictionsOption::Null,
                 None,
                 Some(SPRITE_STOP_AFTER),
                 None, // prominence

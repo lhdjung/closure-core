@@ -520,7 +520,7 @@ fn sprite_takes_its_tolerances_literally() {
         0.02,
         1,
         None,
-        RestrictionsOption::Default,
+        RestrictionsOption::RangeObserved,
         None,
         Some(200),
         None,
@@ -580,7 +580,7 @@ fn multi_item_sprite_samples_match_on_the_real_grid() {
             re,
             items,
             None,
-            RestrictionsOption::Default,
+            RestrictionsOption::RangeObserved,
             None,
             Some(200),
             None,
@@ -619,7 +619,7 @@ fn multi_item_sprite_samples_match_on_the_real_grid() {
         0.05,
         3,
         Some([(133, 2)].into_iter().collect()),
-        RestrictionsOption::Default,
+        RestrictionsOption::RangeObserved,
         None,
         Some(20),
         None,
@@ -648,7 +648,7 @@ fn sprite_reaches_every_total_the_mean_tolerance_allows() {
         0.05,
         1,
         None,
-        RestrictionsOption::Default,
+        RestrictionsOption::RangeObserved,
         None,
         Some(2000),
         None,
@@ -669,7 +669,7 @@ fn sprite_reaches_every_total_the_mean_tolerance_allows() {
 fn sprite_with_every_response_fixed_does_not_panic() {
     use closure_core::{sprite_parallel, RestrictionsOption};
 
-    // The default restrictions fix one response at each end of the scale, so
+    // The end-of-scale restrictions (`RangeObserved`) fix one response at each end of the scale, so
     // at n = 2 nothing is left free. A mean other than 3 then sent the mean
     // adjustment into `random_range(0..0)`.
     let run = |mean: f64| {
@@ -683,7 +683,7 @@ fn sprite_with_every_response_fixed_does_not_panic() {
             0.05,
             1,
             None,
-            RestrictionsOption::Default,
+            RestrictionsOption::RangeObserved,
             None,
             Some(1),
             None,
@@ -742,7 +742,7 @@ fn streaming_writes_into_the_named_directory_and_creates_it() {
             0.05,
             1,
             None,
-            RestrictionsOption::Default,
+            RestrictionsOption::RangeObserved,
             StreamingConfig::new(path, 100, false),
             Some(5),
             None,
@@ -808,7 +808,7 @@ fn a_failed_write_is_an_error_not_an_empty_result() {
         0.05,
         1,
         None,
-        RestrictionsOption::Default,
+        RestrictionsOption::RangeObserved,
         StreamingConfig::new(path.clone(), 100, false),
         Some(5),
         None,
@@ -853,7 +853,7 @@ fn sprite_streaming_honours_stop_after() {
             0.05,
             1,
             None,
-            RestrictionsOption::Default,
+            RestrictionsOption::RangeObserved,
             StreamingConfig::new(dir.display().to_string(), 100, false),
             Some(3),
             None,
@@ -916,7 +916,7 @@ fn sprite_rejects_a_scale_its_integer_type_cannot_hold() {
             0.05,
             items,
             None,
-            RestrictionsOption::Default,
+            RestrictionsOption::RangeObserved,
             None,
             Some(5),
             None,
@@ -1519,7 +1519,7 @@ fn sprite_restriction_keys_are_the_output_grid_labels() {
 fn sprite_gives_up_quickly_on_an_sd_too_narrow_for_its_restrictions() {
     use closure_core::{sprite_parallel, RestrictionsOption};
 
-    // The default restrictions fix a 1 and a 5, and with every other value
+    // The end-of-scale restrictions (`RangeObserved`) fix a 1 and a 5, and with every other value
     // at 3 that is already an SD of 0.020 at n = 20,000. The up-front check
     // for SDs narrower than any sample ignored fixed responses, so every
     // attempt ran first, about 6.6 s.
@@ -1534,7 +1534,7 @@ fn sprite_gives_up_quickly_on_an_sd_too_narrow_for_its_restrictions() {
         0.0005,
         1,
         None,
-        RestrictionsOption::Default,
+        RestrictionsOption::RangeObserved,
         None,
         None,
         None,
@@ -1773,4 +1773,29 @@ fn sprite_finds_the_one_sample_of_a_narrow_sd() {
     )
     .unwrap();
     assert_eq!(results.results.len(), 1);
+}
+
+#[test]
+fn sprite_restricts_no_values_by_default() {
+    use closure_core::{sprite_parallel, RestrictionsOption};
+
+    // The default used to require a 1 and a 5 in every sample, so SPRITE
+    // found nothing where the only sample is ten 3s.
+    let results = sprite_parallel::<f64, i32>(
+        3.0,
+        0.0,
+        10,
+        1,
+        5,
+        0.05,
+        0.05,
+        1,
+        None,
+        RestrictionsOption::default(),
+        None,
+        Some(1),
+        None,
+    )
+    .unwrap();
+    assert_eq!(results.results.sample(0), vec![300; 10]);
 }

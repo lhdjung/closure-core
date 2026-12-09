@@ -60,33 +60,30 @@ impl RestrictionsMinimum {
     }
 }
 
-/// Which minimum-count restrictions SPRITE applies.
-#[derive(Debug, Clone)]
+/// Which minimum-count restrictions SPRITE applies. The default is none.
+#[derive(Debug, Clone, Default)]
 pub enum RestrictionsOption {
     /// At least one response at `scale_min` and one at `scale_max`, i.e. the
     /// reported scale is also the observed range. This excludes every sample
     /// that does not reach both ends, and makes an exact restriction on
-    /// either end a conflict; use [`RestrictionsOption::Null`] for none.
-    Default,
+    /// either end a conflict.
+    RangeObserved,
     /// The given minimum counts, or none for `Opt(None)`.
     Opt(Option<RestrictionsMinimum>),
     /// No minimum counts.
+    #[default]
     Null,
 }
 
 impl RestrictionsOption {
-    pub fn is_default(&self) -> bool {
-        match self {
-            RestrictionsOption::Default => true,
-            RestrictionsOption::Opt(_) => false,
-            RestrictionsOption::Null => false,
-        }
+    pub fn is_range_observed(&self) -> bool {
+        matches!(self, RestrictionsOption::RangeObserved)
     }
 
     pub fn is_null(&self) -> bool {
         match self {
             RestrictionsOption::Opt(s) => s.is_none(),
-            RestrictionsOption::Default => false,
+            RestrictionsOption::RangeObserved => false,
             RestrictionsOption::Null => true,
         }
     }
@@ -95,21 +92,12 @@ impl RestrictionsOption {
         RestrictionsOption::Opt(Some(restrictions_minimum))
     }
 
-    pub fn new_default() -> Self {
-        RestrictionsOption::Default
-    }
-
-    /// [`RestrictionsMinimum::from_range`] for scale values `min` and `max`.
-    pub fn construct_from_default(self, min: i32, max: i32) -> Self {
-        RestrictionsOption::Opt(Some(RestrictionsMinimum::from_range(min, max)))
-    }
-
-    /// The explicit minimum counts, if any. `Default` has none to give: its
-    /// counts depend on the scale; see [`Self::construct_from_default`].
+    /// The explicit minimum counts, if any. `RangeObserved` has none to give:
+    /// its counts depend on the scale; see [`RestrictionsMinimum::from_range`].
     pub fn extract(self) -> Option<RestrictionsMinimum> {
         match self {
             RestrictionsOption::Opt(s) => s,
-            RestrictionsOption::Default | RestrictionsOption::Null => None,
+            RestrictionsOption::RangeObserved | RestrictionsOption::Null => None,
         }
     }
 }
