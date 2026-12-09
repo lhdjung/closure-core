@@ -118,7 +118,7 @@
 //! `results.parquet`), which cross-validation against the Python
 //! implementation still uses.
 //!
-//! Most of the code was written by Claude 3.5, translating Python code by Nathanael Larigaldie.
+//! Most of the code was written by Claude models, starting from a translation of Python code by Nathanael Larigaldie.
 
 /// Compiles and runs the README's example with the doctests.
 #[cfg(doctest)]

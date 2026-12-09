@@ -6,7 +6,7 @@ The crate is mostly meant to serve as a backend for the R package [unsum](https:
 
 You will likely only need `closure_parallel()`.
 
-Most of the code was written by Claude 3.5, translating Python code by Nathanael Larigaldie.
+Most of the code was written by Claude models, starting from a translation of Python code by Nathanael Larigaldie.
 
 ## Example
 
