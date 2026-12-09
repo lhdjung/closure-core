@@ -438,7 +438,7 @@ and refactors.
 | `eb5d4ef` | `beyond_single_peak` also uses the largest SD of a single-peaked histogram at the actual `n` (5) |
 | `9102500` | SPRITE refuses `n` above 1,000,000 (6) |
 | `c7a196c` | `closure_count_details` (1, row 5a) |
-| `040ca2c` | `beyond_single_peak` uses the exact largest single-peaked SD at the actual `n` and mean |
+| `040ca2c` | `beyond_single_peak` uses the exact largest single-peaked SD at the actual `n` and mean (3) |
 | `ea27622`, `dd9da52` | `beyond_single_peak` uses the bound at the reported mean, proved for every mean (3) |
 | `08d8e80` | SPRITE rejects SDs wider than any whole-number sample up front (5) |
 | `b7e234d` | `beyond_single_peak` is `FALSE` on an empty result (5) |
