@@ -377,9 +377,9 @@ pub struct CountDetails {
 ///
 /// Time and memory grow with the number of reachable states, so with `n`, the
 /// number of scale values, and the width of the rounding intervals. It takes
-/// about one and a half times as long as [`closure_count`]: on 1–7 at two
-/// decimals, about half a second for `n = 100` and 40 seconds for `n = 300`
-/// (`details_timing` in the tests).
+/// one to two times as long as [`closure_count`]: on 1–7 at two decimals,
+/// about half a second for `n = 100` (twice as long) and 40 seconds for
+/// `n = 300` (barely longer); see `details_timing` in the tests.
 ///
 /// # Returns
 /// Counts beyond `u64::MAX` (about 1.8e19) saturate there; a nonzero count
