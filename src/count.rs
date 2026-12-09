@@ -563,6 +563,9 @@ fn count_table(
 mod tests {
     use super::*;
 
+    /// Mean, SD, n, scale bounds, rounding errors and a label.
+    type Case = (f64, f64, i32, i32, i32, f64, f64, &'static str);
+
     #[test]
     fn test_count_single_solution() {
         // n=3, scale=[1,3], mean=2.0, sd=1.0
@@ -690,6 +693,7 @@ mod tests {
     }
 
     /// Helper: assert closure_count and closure_parallel agree for given parameters
+    #[allow(clippy::too_many_arguments)]
     fn assert_count_matches_parallel(
         mean: f64,
         sd: f64,
@@ -718,7 +722,7 @@ mod tests {
     /// Sweep small-n cases (n=3..8) with varied scales and statistics
     #[test]
     fn test_count_vs_closure_parallel_small_n() {
-        let cases: &[(f64, f64, i32, i32, i32, f64, f64, &str)] = &[
+        let cases: &[Case] = &[
             (2.0, 0.5, 3, 1, 3, 0.05, 0.05, "n=3, [1,3], centered"),
             (2.0, 1.0, 3, 1, 3, 0.05, 0.05, "n=3, [1,3], high sd"),
             (2.0, 0.5, 4, 1, 3, 0.05, 0.05, "n=4, [1,3]"),
@@ -742,7 +746,7 @@ mod tests {
     /// Cross-validate with realistic n=10..30, typical Likert-scale survey parameters
     #[test]
     fn test_count_vs_closure_parallel_medium_n() {
-        let cases: &[(f64, f64, i32, i32, i32, f64, f64, &str)] = &[
+        let cases: &[Case] = &[
             // n=10: 7-point Likert, various means and SDs
             (4.0, 1.50, 10, 1, 7, 0.05, 0.05, "n=10, [1,7], centered"),
             (
@@ -802,7 +806,7 @@ mod tests {
     /// but still finishes within a test timeout
     #[test]
     fn test_count_vs_closure_parallel_large_n() {
-        let cases: &[(f64, f64, i32, i32, i32, f64, f64, &str)] = &[
+        let cases: &[Case] = &[
             (3.0, 1.00, 40, 1, 5, 0.05, 0.05, "n=40, [1,5]"),
             (4.0, 1.50, 50, 1, 7, 0.05, 0.05, "n=50, [1,7]"),
         ];
