@@ -661,9 +661,10 @@ pub struct MetricsHorns {
     /// means a lower one does too. The bounds follow from the mean, the SD,
     /// `n` and the scale alone, so they hold for SPRITE and for truncated runs
     /// too.
-    /// It is about strictly single-peaked histograms, rising and then falling
-    /// with no dip at all; at a prominence cutoff a small dip does not count
-    /// as a second mode.
+    /// It is about single-peaked histograms in the plain sense, rising and
+    /// then falling with no dip at all (a flat top or flat stretch is no dip);
+    /// at a prominence cutoff, by contrast, a small dip does not count as a
+    /// second mode.
     ///
     /// The flag is false whenever no sample was found. In an exhaustive
     /// CLOSURE run that means the reported statistics contradict each other,
