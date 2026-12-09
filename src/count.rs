@@ -289,7 +289,7 @@ pub struct CountTable {
     pub n_samples: u64,
     /// `by_count[j][c]` is the number of samples in which the `j`-th scale
     /// value occurs `c` times, for `c` in `0..=n`. Each row sums to
-    /// `n_samples`.
+    /// `n_samples`, unless some entry saturated at `u64::MAX`.
     pub by_count: Vec<Vec<u64>>,
 }
 
@@ -307,7 +307,8 @@ impl CountTable {
     }
 
     /// The mean count of each scale value across the samples; empty when
-    /// there are none. Sums to `n`.
+    /// there are none. Sums to `n`, unless some entry saturated at `u64::MAX`;
+    /// then the means are only approximate.
     pub fn count_mean(&self) -> Vec<f64> {
         if self.n_samples == 0 {
             return Vec::new();
@@ -383,7 +384,8 @@ pub struct CountDetails {
 ///
 /// # Returns
 /// Counts beyond `u64::MAX` (about 1.8e19) saturate there; a nonzero count
-/// never becomes zero, so the ranges stay exact.
+/// never becomes zero, so the ranges stay exact, but row sums and
+/// [`CountTable::count_mean`] then do not.
 ///
 /// # Errors
 /// The same [`ParameterError`] as [`closure_count`].
