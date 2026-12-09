@@ -61,6 +61,8 @@ fn brute_force(mean: f64, sd: f64, n: i32, rem: f64) -> Vec<Vec<u32>> {
     let mut out = Vec::new();
     let mut current = vec![0u32; k];
 
+    // The recursion's state plus the four targets it checks at each leaf.
+    #[allow(clippy::too_many_arguments)]
     fn walk(
         i: usize,
         left: u32,

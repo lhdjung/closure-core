@@ -15,23 +15,23 @@ fn main() -> std::io::Result<()> {
     println!("Running test harness...");
 
     // Call library function to test
-    write_closure_csv(3.5, 0.5, 52, 1, 5, 0.05, 0.05, "parallel_results.csv")?;
+    let summary = Summary {
+        mean: 3.5,
+        sd: 0.5,
+        n: 52,
+        scale_min: 1,
+        scale_max: 5,
+        rounding_error_mean: 0.05,
+        rounding_error_sd: 0.05,
+    };
+    write_closure_csv(summary, "parallel_results.csv")?;
 
     println!("Test completed successfully");
     Ok(())
 }
 
 /// Write CLOSURE results to disk with progress tracking
-fn write_closure_csv(
-    mean: f64,
-    sd: f64,
-    n: usize,
-    scale_min: i32,
-    scale_max: i32,
-    rounding_error_mean: f64,
-    rounding_error_sd: f64,
-    output_file: &str,
-) -> Result<()> {
+fn write_closure_csv(summary: Summary<f64, usize>, output_file: &str) -> Result<()> {
     let mut cwd = String::new();
 
     // Record working directory
@@ -43,28 +43,14 @@ fn write_closure_csv(
     }
 
     // Compute results (only this part is timed)
-    let result = closure_parallel(
-        Summary {
-            mean,
-            sd,
-            n,
-            scale_min: scale_min.try_into().unwrap(),
-            scale_max: scale_max.try_into().unwrap(),
-            rounding_error_mean,
-            rounding_error_sd,
-        },
-        None,
-        None,
-        None,
-    )
-    .unwrap();
+    let result = closure_parallel(summary, None, None, None).unwrap();
 
     // Initialize CSV file
     let file = File::create(output_file)?;
     let mut writer = WriterBuilder::new().has_headers(true).from_writer(file);
 
     // Write header
-    let header: Vec<String> = (1..=n).map(|i| format!("n{}", i)).collect();
+    let header: Vec<String> = (1..=summary.n).map(|i| format!("n{}", i)).collect();
     writer.write_record(&header)?;
 
     // Write combinations with progress updates
@@ -88,7 +74,7 @@ fn write_closure_csv(
     // the full matrix never has to exist in memory.
     for i in 0..total {
         writer.write_record(
-            &result
+            result
                 .results
                 .sample(i)
                 .iter()

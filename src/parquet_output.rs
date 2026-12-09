@@ -158,20 +158,14 @@ pub(crate) fn horns_to_record_batch(
     RecordBatch::try_new(schema, vec![horns_array]).map_err(|e| e.into())
 }
 
-/// Create writers for statistics tables
+/// A Parquet writer and the schema of the file it writes.
+pub(crate) type SchemaWriter = (ArrowWriter<File>, Arc<Schema>);
+
+/// Create writers for statistics tables: `metrics_main`, `metrics_horns` and
+/// `frequency`, each with its schema.
 pub(crate) fn create_stats_writers(
     base_path: &str,
-) -> Result<
-    (
-        ArrowWriter<File>,
-        ArrowWriter<File>,
-        ArrowWriter<File>,
-        Arc<Schema>,
-        Arc<Schema>,
-        Arc<Schema>,
-    ),
-    Box<dyn std::error::Error>,
-> {
+) -> Result<[SchemaWriter; 3], Box<dyn std::error::Error>> {
     // Metrics main writer
     let metrics_main_schema = Arc::new(Schema::new(vec![
         Field::new("samples_all", DataType::Float64, false),
@@ -210,14 +204,11 @@ pub(crate) fn create_stats_writers(
     let frequency_file = File::create(format!("{}frequency.parquet", base_path))?;
     let frequency_writer = ArrowWriter::try_new(frequency_file, frequency_schema.clone(), None)?;
 
-    Ok((
-        metrics_main_writer,
-        metrics_horns_writer,
-        frequency_writer,
-        metrics_main_schema,
-        metrics_horns_schema,
-        frequency_schema,
-    ))
+    Ok([
+        (metrics_main_writer, metrics_main_schema),
+        (metrics_horns_writer, metrics_horns_schema),
+        (frequency_writer, frequency_schema),
+    ])
 }
 
 /// Convert results table to a RecordBatch for Parquet writing
@@ -310,7 +301,7 @@ pub(crate) fn write_statistics_files<U>(
     base_path: &str,
     results: &ResultListFromMeanSdN<U>,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let (mut mm_writer, mut mh_writer, mut freq_writer, mm_schema, mh_schema, freq_schema) =
+    let [(mut mm_writer, mm_schema), (mut mh_writer, mh_schema), (mut freq_writer, freq_schema)] =
         create_stats_writers(base_path)?;
 
     // Write metrics_main

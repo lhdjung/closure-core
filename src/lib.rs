@@ -423,8 +423,10 @@ impl FrequencySamplesColumn {
 ///   central tendency over admissible datasets, not itself a dataset — it need
 ///   not be integral and generally does not satisfy the reported mean and SD.
 /// - `f_representative` is the count in one *actual* member of the group, the
-///   medoid (see [`medoid_of`]). It is a real reconstruction, but only one of
-///   many, and the group can be very widely spread around it. Read it alongside
+///   medoid: the member with the least total earth mover's distance to the
+///   others, ties going to the lexicographically smallest counts. It is a real
+///   reconstruction, but only one of many, and the group can be very widely
+///   spread around it. Read it alongside
 ///   `modality_counts`, which gives the per-value range across the whole set.
 ///
 /// `f_representative` is `NaN` in streaming mode, which cannot pick a medoid in
@@ -2968,25 +2970,16 @@ mod tests {
         let vec = samples.to_vec();
         assert_eq!(vec.len(), 15);
 
-        // First 5 should be "all"
-        for i in 0..5 {
-            assert_eq!(vec[i], "all");
-            assert_eq!(samples.get(i), SampleCategory::All);
-            assert_eq!(samples.get_str(i), "all");
-        }
-
-        // Next 5 should be "horns_min"
-        for i in 5..10 {
-            assert_eq!(vec[i], "horns_min");
-            assert_eq!(samples.get(i), SampleCategory::HornsMin);
-            assert_eq!(samples.get_str(i), "horns_min");
-        }
-
-        // Last 5 should be "horns_max"
-        for i in 10..15 {
-            assert_eq!(vec[i], "horns_max");
-            assert_eq!(samples.get(i), SampleCategory::HornsMax);
-            assert_eq!(samples.get_str(i), "horns_max");
+        // Five each of "all", "horns_min" and "horns_max", in that order
+        for (i, name) in vec.iter().enumerate() {
+            let category = [
+                SampleCategory::All,
+                SampleCategory::HornsMin,
+                SampleCategory::HornsMax,
+            ][i / 5];
+            assert_eq!(name, category.as_str());
+            assert_eq!(samples.get(i), category);
+            assert_eq!(samples.get_str(i), category.as_str());
         }
     }
 
