@@ -36,6 +36,14 @@ that affects unsum, and says exactly what to change in unsum for each one.
   `stop_after`, y is the exact number of samples, counted up front with
   `closure_count`; with it, y is the limit, and nothing is counted. Only
   progress output changes, so unsum needs no change.
+- **After `0e79e9a`:** the API changes, and unsum's binding needs seven
+  edits, none in R (section 9). Every entry point takes the reported
+  statistics as one `Summary`, CLOSURE no longer takes `items` (`cbc8fb6`),
+  and `RestrictionsOption::Default` is now `RangeObserved` (`ef88b52`).
+  SPRITE runs CLOSURE's input checks, so a mean beyond the scale is no
+  longer an error but no samples, and an input SPRITE proves admits no
+  sample is marked exhaustive (`83ef07b`). Parquet output is the `parquet`
+  feature, on by default (`a8ce8c4`).
 - **Line numbers** refer to unsum's master at `9dc590d`.
 
 The earlier migration from closure-core `1fe8f95`, which a previous version of
@@ -59,6 +67,7 @@ were not run.
 6. [New errors](#6-new-errors)
 7. [Multi-item SPRITE samples are rounded to hundredths](#7-multi-item-sprite-samples-are-rounded-to-hundredths)
 8. [Commit index](#8-commit-index)
+9. [After `0e79e9a`: `Summary`, `RangeObserved`, optional Parquet](#9-after-0e79e9a-summary-rangeobserved-optional-parquet)
 
 ---
 
@@ -409,7 +418,7 @@ already turns that into `abort_in_export()`.
 | SPRITE: `items > 100` | `InputValidation` | neighbouring grid values shared a key in hundredths |
 | SPRITE: scale values beyond ±21,474,836 | `InputValidation` | panic building the output grid |
 | SPRITE: an infinite SD or tolerance | `InputValidation` | an empty result |
-| SPRITE: a mean outside the scale by more than its rounding error (5.006 ± 0.005 on 1–5) | `InputValidation`, as before, but 5.004 ± 0.005 now runs | any mean outside the scale was an error |
+| SPRITE: a mean outside the scale by more than its rounding error (5.006 ± 0.005 on 1–5) | `InputValidation`, as before, but 5.004 ± 0.005 now runs. Since `83ef07b` no error: no samples, marked exhaustive (section 9) | any mean outside the scale was an error |
 | SPRITE: restrictions fixing more responses than `n`, however large the counts | `InputValidation` | a huge count panicked or tried to allocate terabytes |
 | A prominence cutoff not above 0 and below 1 (unsum exposes the cutoffs since adopting `c7a196c`) | `InputValidation` | a cutoff of 5 meant as 5% classified every sample as flat |
 
@@ -472,3 +481,176 @@ and refactors.
 | `03a04da`, `2325170` | f32 inputs keep samples on a bound, and only those; unsum passes f64, so nothing changes |
 | `45ca5dd` | `edge_drop` is measured towards the end with the smaller drop, as before; only its description changed |
 | `c718a69` | `file_path = ""` means the current directory; unsum always passes a folder |
+| `cbc8fb6` | Entry points and counters take one `Summary`; CLOSURE takes no `items` (9) |
+| `ef88b52` | `RestrictionsOption::Default` is `RangeObserved`; the default is `Null` (9) |
+| `83ef07b` | SPRITE runs CLOSURE's input checks; proven-empty SPRITE results are exhaustive (9) |
+| `a8ce8c4` | Parquet output is the default `parquet` feature; nothing to change (9) |
+
+---
+
+## 9. After `0e79e9a`: `Summary`, `RangeObserved`, optional Parquet
+
+Against these commits the binding fails with seven errors, and with the patch
+below it compiles without warnings (*verified*: `cargo check` of unsum's
+`src/rust` at `2ea3a45`, on branch `closure-core-b83a0e0`, against
+closure-core `822d101`). The patch applies there with `git apply`; on other
+unsum revisions the line numbers move, but the edits are the same:
+
+- Build one `Summary` from the seven reported values in
+  `create_combinations` and pass it to all four entry points. Drop
+  `items_val` from the two CLOSURE calls; SPRITE still takes it, right after
+  the summary.
+- Wrap the seven values in `Summary { .. }` in `count_closure_combinations`
+  and `count_closure_details`.
+- Map `restrict_min = "default"` to `RestrictionsOption::RangeObserved`. The
+  R-side name can stay; unsum's default, `NULL`, is still `Null`.
+
+Results that change, for `NEWS.md`:
+
+- SPRITE with a mean beyond the scale by more than its rounding error
+  returns no samples instead of an error, as CLOSURE does.
+- An empty SPRITE result is `exhaustive = TRUE` in `modality_summary` when
+  SPRITE proved before searching that no sample exists: a mean beyond the
+  scale, or an SD no sample reaches. It used to be `FALSE`, which read as
+  "SPRITE may have missed samples".
+- Invalid SPRITE input gets CLOSURE's error messages: a non-finite mean is
+  "mean, sd and the rounding errors must be finite" (it was "Mean is
+  outside the [scale_min, scale_max] range, …"), a negative SD "sd and the
+  rounding errors must not be negative".
+
+unsum builds closure-core with its default features, so the `parquet`
+feature (`a8ce8c4`) changes nothing for it.
+
+```diff
+--- a/src/rust/src/lib.rs
++++ b/src/rust/src/lib.rs
+@@ -3,6 +3,7 @@
+     closure_count, closure_count_details, closure_parallel, closure_parallel_streaming, sprite_parallel,
+     sprite_parallel_streaming, FrequencyDist, ModalityCounts, ModalityPairs, OutputFormat,
+     ProminenceThresholds, RestrictionsMinimum, RestrictionsOption, ResultListFromMeanSdN, StreamingConfig,
++    Summary,
+ };
+ /// This is part of unsum, an R package that uses extendr for Rust integration
+ use extendr_api::prelude::*;
+@@ -243,7 +244,7 @@
+     // Check if it's a special string "default"
+     if let Some(s) = robj.as_str() {
+         if s == "default" {
+-            return Ok(RestrictionsOption::Default);
++            return Ok(RestrictionsOption::RangeObserved);
+         }
+     }
+ 
+@@ -355,7 +356,7 @@
+ ) -> Robj {
+     // Invalid input is an error, not a count of 0; report it the way
+     // `create_combinations()` does.
+-    match closure_count(
++    match closure_count(Summary {
+         mean,
+         sd,
+         n,
+@@ -363,7 +364,7 @@
+         scale_max,
+         rounding_error_mean,
+         rounding_error_sd,
+-    ) {
++    }) {
+         Ok(count) => Robj::from(count),
+         Err(e) => Robj::from(format!("CLOSURE error: {}", e)),
+     }
+@@ -383,7 +384,7 @@
+     rounding_error_mean: f64,
+     rounding_error_sd: f64,
+ ) -> Robj {
+-    let details = match closure_count_details(
++    let details = match closure_count_details(Summary {
+         mean,
+         sd,
+         n,
+@@ -391,7 +392,7 @@
+         scale_max,
+         rounding_error_mean,
+         rounding_error_sd,
+-    ) {
++    }) {
+         Ok(details) => details,
+         Err(e) => return Robj::from(format!("CLOSURE error: {}", e)),
+     };
+@@ -447,6 +448,15 @@
+     prominence_band: Vec<f64>,
+ ) -> Robj {
+     let technique_upper = technique.to_uppercase();
++    let summary = Summary {
++        mean,
++        sd,
++        n,
++        scale_min,
++        scale_max,
++        rounding_error_mean,
++        rounding_error_sd,
++    };
+ 
+     // The shape cutoffs; closure-core checks that they are fractions of `n`
+     let prominence = Some(ProminenceThresholds {
+@@ -496,27 +506,14 @@
+         // Use streaming mode - writes directly to disk without keeping results in memory
+         let result = if technique_upper == "CLOSURE" {
+             closure_parallel_streaming(
+-                mean,
+-                sd,
+-                n,
+-                scale_min,
+-                scale_max,
+-                rounding_error_mean,
+-                rounding_error_sd,
+-                items_val,
++                summary,
+                 streaming_config,
+                 stop_after,
+                 prominence.clone(),
+             )
+         } else {
+             sprite_parallel_streaming(
+-                mean,
+-                sd,
+-                n,
+-                scale_min,
+-                scale_max,
+-                rounding_error_mean,
+-                rounding_error_sd,
++                summary,
+                 items_val,
+                 restrict_exact_parsed,
+                 restrict_min_parsed,
+@@ -545,27 +542,14 @@
+     // Default mode: use parallel without writing to disk
+     let results = if technique_upper == "CLOSURE" {
+         closure_parallel(
+-            mean,
+-            sd,
+-            n,
+-            scale_min,
+-            scale_max,
+-            rounding_error_mean,
+-            rounding_error_sd,
+-            items_val,
++            summary,
+             None, // No parquet config - just return results in memory
+             stop_after,
+             prominence.clone(),
+         )
+     } else {
+         sprite_parallel(
+-            mean,
+-            sd,
+-            n,
+-            scale_min,
+-            scale_max,
+-            rounding_error_mean,
+-            rounding_error_sd,
++            summary,
+             items_val,
+             restrict_exact_parsed,
+             restrict_min_parsed,
+```
