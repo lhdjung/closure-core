@@ -1270,6 +1270,13 @@ line, and every one of CLOSURE's 68 samples has a dip. closure-core's test
   inside that range, and all 363 CLOSURE samples have a dip.
   `closure_count_details` settles such cases exactly without listing samples,
   and an exhaustive CLOSURE run shows it as `deficit_min > 0`.
+- **A dip can be tiny.** The flag says that every admissible histogram has a
+  dip, not that the dip is large. In nearly flat data it can be one or two
+  observations: at mean 3 and SD 1.44 with $n = 50$, flagged above, the
+  samples include $(10, 10, 11, 8, 11)$, which in plain terms is uniform.
+  Read the flag together with `bar_gap_min` (@sec-verdict-numbers): a small
+  gap means the data may have been flat, and "not unimodal" then says little
+  about its shape.
 
 ```{r}
 #| label: limits
@@ -1458,8 +1465,9 @@ bar at that end, so $\text{edge\_drop} = \max_i c_i - \max\{c_0, c_m\}$,
 and 0 if a tallest bar sits at an end. Read backwards, the bound turns the
 reported SD, and the mean if it is used, into an upper limit for `edge_drop`
 of every strictly unimodal sample. For 30 responses on 1–5 with the
-mean 3 and an SD reported as 1.29, the limit is 6 (the samples reach 5), and
-without the mean it is 9 (the samples reach 8). Above a population SD of
+mean 3 and an SD reported as 1.29, the limit is 6 (the samples reach 5).
+Without the mean the limit is 9, but no strictly unimodal histogram with that
+SD has an `edge_drop` above 6, at any mean. Above a population SD of
 $\frac{\sqrt{73}}{6} \approx 1.42$ on 1–5, no strictly unimodal sample has its
 tallest bar inside the scale. The R package strait computes the limit with
 `peak_height_max_unimodal()` and the lower limit for the ends with
