@@ -29,6 +29,13 @@ that affects unsum, and says exactly what to change in unsum for each one.
   cases: on 1–5 with `n = 30` and mean 4.5, the line is a sample SD of 1.01
   instead of 1.14. Above a size limit (on 7 values, `n` above 528) it falls
   back to `B_μ`.
+- **After `040ca2c`:** `f911740`, `68f384d` and `0e79e9a` change no
+  interface or result. CLOSURE splits its search differently, which is faster but keeps
+  the order of samples. Streaming with `show_progress` prints progress as
+  "x of y written (z%)" on stderr, with digits grouped by commas. Without
+  `stop_after`, y is the exact number of samples, counted up front with
+  `closure_count`; with it, y is the limit, and nothing is counted. Only
+  progress output changes, so unsum needs no change.
 - **Line numbers** refer to unsum's master at `9dc590d`.
 
 The earlier migration from closure-core `1fe8f95`, which a previous version of
