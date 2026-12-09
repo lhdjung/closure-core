@@ -19,7 +19,7 @@
 //! is marked `#[ignore]`.
 
 use closure_core::modality::{ShapeClass, DEFAULT_MODE_PROMINENCE};
-use closure_core::{closure_count, closure_parallel};
+use closure_core::{closure_count, closure_parallel, Summary};
 
 /// The grid the assessment swept, less its SD 1.8 column: 240 cells.
 const NS: [i32; 4] = [20, 30, 52, 100];
@@ -32,7 +32,18 @@ const SCALE_MAX: i32 = 5;
 
 fn run(mean: f64, sd: f64, n: i32, rem: f64) -> closure_core::ResultListFromMeanSdN<i32> {
     closure_parallel(
-        mean, sd, n, SCALE_MIN, SCALE_MAX, rem, rem, 1, None, None, None,
+        Summary {
+            mean,
+            sd,
+            n,
+            scale_min: SCALE_MIN,
+            scale_max: SCALE_MAX,
+            rounding_error_mean: rem,
+            rounding_error_sd: rem,
+        },
+        None,
+        None,
+        None,
     )
     .expect("valid parameters")
 }
@@ -136,8 +147,16 @@ fn the_dp_counter_agrees_with_the_enumeration() {
             for sd in SDS {
                 for rem in REMS {
                     let enumerated = run(mean, sd, n, rem).results.counts.nrow() as u64;
-                    let counted =
-                        closure_count(mean, sd, n, SCALE_MIN, SCALE_MAX, rem, rem).unwrap();
+                    let counted = closure_count(Summary {
+                        mean,
+                        sd,
+                        n,
+                        scale_min: SCALE_MIN,
+                        scale_max: SCALE_MAX,
+                        rounding_error_mean: rem,
+                        rounding_error_sd: rem,
+                    })
+                    .unwrap();
                     assert_eq!(
                         enumerated, counted,
                         "enumeration and DP count disagree at mean={mean} sd={sd} n={n} rem={rem}"
@@ -279,14 +298,15 @@ fn a_truncated_search_never_reports_a_proof() {
     // `stop_after` sees part of the space, so an unseen shape is unknown rather
     // than impossible. A found shape is still sound: a witness is a witness.
     let results = closure_parallel(
-        3.0,
-        1.13,
-        100,
-        SCALE_MIN,
-        SCALE_MAX,
-        0.005,
-        0.005,
-        1,
+        Summary {
+            mean: 3.0,
+            sd: 1.13,
+            n: 100,
+            scale_min: SCALE_MIN,
+            scale_max: SCALE_MAX,
+            rounding_error_mean: 0.005,
+            rounding_error_sd: 0.005,
+        },
         None,
         Some(5),
         None,
@@ -455,7 +475,16 @@ fn the_representative_is_an_actual_sample_and_the_expectation_need_not_be() {
 fn large_n_still_agrees_with_the_dp_counter() {
     for n in [200, 400] {
         let enumerated = run(3.0, 1.3, n, 0.005).results.counts.nrow() as u64;
-        let counted = closure_count(3.0, 1.3, n, SCALE_MIN, SCALE_MAX, 0.005, 0.005).unwrap();
+        let counted = closure_count(Summary {
+            mean: 3.0,
+            sd: 1.3,
+            n,
+            scale_min: SCALE_MIN,
+            scale_max: SCALE_MAX,
+            rounding_error_mean: 0.005,
+            rounding_error_sd: 0.005,
+        })
+        .unwrap();
         assert_eq!(enumerated, counted, "disagreement at n={n}");
     }
 }
@@ -493,14 +522,15 @@ fn streaming_reports_the_same_shapes_as_memory_mode() {
     let base = format!("{}/", dir.display());
 
     closure_core::closure_parallel_streaming(
-        3.5,
-        1.5,
-        100,
-        SCALE_MIN,
-        SCALE_MAX,
-        0.01,
-        0.01,
-        1,
+        Summary {
+            mean: 3.5,
+            sd: 1.5,
+            n: 100,
+            scale_min: SCALE_MIN,
+            scale_max: SCALE_MAX,
+            rounding_error_mean: 0.01,
+            rounding_error_sd: 0.01,
+        },
         closure_core::StreamingConfig::new(base.clone(), 1000, false),
         None,
         None,
@@ -535,14 +565,15 @@ fn streaming_marks_a_truncated_run_as_not_exhaustive() {
     let base = format!("{}/", dir.display());
 
     closure_core::closure_parallel_streaming(
-        3.5,
-        1.5,
-        100,
-        SCALE_MIN,
-        SCALE_MAX,
-        0.01,
-        0.01,
-        1,
+        Summary {
+            mean: 3.5,
+            sd: 1.5,
+            n: 100,
+            scale_min: SCALE_MIN,
+            scale_max: SCALE_MAX,
+            rounding_error_mean: 0.01,
+            rounding_error_sd: 0.01,
+        },
         closure_core::StreamingConfig::new(base.clone(), 100, false),
         Some(20),
         None,

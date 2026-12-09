@@ -4,7 +4,7 @@
 //! without enumerating them, using dynamic programming over frequency
 //! assignments for each scale value.
 
-use crate::{ClosureInputs, ParameterError, SearchBounds};
+use crate::{ClosureInputs, ParameterError, SearchBounds, Summary};
 use std::collections::HashMap;
 
 /// Count valid sorted combinations that CLOSURE would find.
@@ -25,10 +25,8 @@ use std::collections::HashMap;
 /// bounds keeps the state space small.
 ///
 /// # Parameters
-/// - `mean`, `sd`: Target sample mean and sample standard deviation
-/// - `n`: Sample size (must be >= 2)
-/// - `scale_min`, `scale_max`: Scale range endpoints (inclusive)
-/// - `rounding_error_mean`, `rounding_error_sd`: Allowed rounding tolerances
+/// - `summary`: The reported statistics and scale; see [`Summary`]. `n` must
+///   be at least 2.
 ///
 /// # Returns
 /// The number of valid sorted combinations. Counts beyond `u64::MAX` (about
@@ -37,28 +35,18 @@ use std::collections::HashMap;
 /// # Errors
 /// The same [`ParameterError`] `closure_parallel` returns for the same
 /// input, such as a negative `sd` or `n < 2`.
-pub fn closure_count(
-    mean: f64,
-    sd: f64,
-    n: i32,
-    scale_min: i32,
-    scale_max: i32,
-    rounding_error_mean: f64,
-    rounding_error_sd: f64,
-) -> Result<u64, ParameterError> {
+pub fn closure_count(summary: Summary<f64, i32>) -> Result<u64, ParameterError> {
     // The same validation `closure_parallel` runs, and the same integer
     // thresholds its DFS uses, so the two agree on every sample by
     // construction. Without the validation a negative `sd` was read as a band
     // of SDs from 0 up to |sd| minus the tolerance.
-    let ClosureInputs { bounds, .. } = ClosureInputs::new(
-        mean,
-        sd,
+    let ClosureInputs { bounds, .. } = ClosureInputs::new(summary)?;
+    let Summary {
         n,
         scale_min,
         scale_max,
-        rounding_error_mean,
-        rounding_error_sd,
-    )?;
+        ..
+    } = summary;
 
     let n_i64 = n as i64;
     let Some(pruning) = Pruning::new(&bounds, n, scale_min, scale_max) else {
@@ -389,24 +377,14 @@ pub struct CountDetails {
 ///
 /// # Errors
 /// The same [`ParameterError`] as [`closure_count`].
-pub fn closure_count_details(
-    mean: f64,
-    sd: f64,
-    n: i32,
-    scale_min: i32,
-    scale_max: i32,
-    rounding_error_mean: f64,
-    rounding_error_sd: f64,
-) -> Result<CountDetails, ParameterError> {
-    let ClosureInputs { bounds, .. } = ClosureInputs::new(
-        mean,
-        sd,
+pub fn closure_count_details(summary: Summary<f64, i32>) -> Result<CountDetails, ParameterError> {
+    let ClosureInputs { bounds, .. } = ClosureInputs::new(summary)?;
+    let Summary {
         n,
         scale_min,
         scale_max,
-        rounding_error_mean,
-        rounding_error_sd,
-    )?;
+        ..
+    } = summary;
     let values: Vec<i32> = (scale_min..=scale_max).collect();
     let pruning = Pruning::new(&bounds, n, scale_min, scale_max);
     let table = |shape| match &pruning {
@@ -570,20 +548,56 @@ mod tests {
     fn test_count_single_solution() {
         // n=3, scale=[1,3], mean=2.0, sd=1.0
         // Only {1,2,3}: sum=6, sum_sq=14, var_nm1=14-36/3=2, sd=sqrt(2/2)=1.0
-        assert_eq!(closure_count(2.0, 1.0, 3, 1, 3, 0.0, 0.0).unwrap(), 1);
+        assert_eq!(
+            closure_count(Summary {
+                mean: 2.0,
+                sd: 1.0,
+                n: 3,
+                scale_min: 1,
+                scale_max: 3,
+                rounding_error_mean: 0.0,
+                rounding_error_sd: 0.0
+            })
+            .unwrap(),
+            1
+        );
     }
 
     #[test]
     fn test_count_all_same() {
         // n=4, scale=[1,3], mean=2.0, sd=0.0
         // Only {2,2,2,2}
-        assert_eq!(closure_count(2.0, 0.0, 4, 1, 3, 0.0, 0.0).unwrap(), 1);
+        assert_eq!(
+            closure_count(Summary {
+                mean: 2.0,
+                sd: 0.0,
+                n: 4,
+                scale_min: 1,
+                scale_max: 3,
+                rounding_error_mean: 0.0,
+                rounding_error_sd: 0.0
+            })
+            .unwrap(),
+            1
+        );
     }
 
     #[test]
     fn test_count_no_solutions() {
         // mean=1.5 with n=3 requires sum=4.5, not an integer → 0 solutions
-        assert_eq!(closure_count(1.5, 0.5, 3, 1, 3, 0.0, 0.0).unwrap(), 0);
+        assert_eq!(
+            closure_count(Summary {
+                mean: 1.5,
+                sd: 0.5,
+                n: 3,
+                scale_min: 1,
+                scale_max: 3,
+                rounding_error_mean: 0.0,
+                rounding_error_sd: 0.0
+            })
+            .unwrap(),
+            0
+        );
     }
 
     #[test]
@@ -607,7 +621,16 @@ mod tests {
         //   {2,3,3,3} sum=11 — out of range
         //   {3,3,3,3} sum=12 — out of range
         // That's 11 in sum range. Now filter by SD <= 100 (wide tolerance):
-        let count = closure_count(2.0, 1.0, 4, 1, 3, 0.5, 100.0).unwrap();
+        let count = closure_count(Summary {
+            mean: 2.0,
+            sd: 1.0,
+            n: 4,
+            scale_min: 1,
+            scale_max: 3,
+            rounding_error_mean: 0.5,
+            rounding_error_sd: 100.0,
+        })
+        .unwrap();
         assert_eq!(count, 11);
     }
 
@@ -615,7 +638,19 @@ mod tests {
     fn test_count_n2() {
         // n=2, scale=[1,5], mean=3.0, sd=0
         // Only {3,3}
-        assert_eq!(closure_count(3.0, 0.0, 2, 1, 5, 0.0, 0.0).unwrap(), 1);
+        assert_eq!(
+            closure_count(Summary {
+                mean: 3.0,
+                sd: 0.0,
+                n: 2,
+                scale_min: 1,
+                scale_max: 5,
+                rounding_error_mean: 0.0,
+                rounding_error_sd: 0.0
+            })
+            .unwrap(),
+            1
+        );
 
         // n=2, scale=[1,5], mean=3.0, sd=sqrt(2) ≈ 1.4142
         // Need sum=6, var_nm1 = sum_sq - 36/2 = sum_sq - 18 = 2
@@ -623,14 +658,53 @@ mod tests {
         //   {2,4}: sum_sq=4+16=20 ✓
         // That's 1 solution
         let sd = (2.0_f64).sqrt();
-        assert_eq!(closure_count(3.0, sd, 2, 1, 5, 0.0, 0.0).unwrap(), 1);
+        assert_eq!(
+            closure_count(Summary {
+                mean: 3.0,
+                sd,
+                n: 2,
+                scale_min: 1,
+                scale_max: 5,
+                rounding_error_mean: 0.0,
+                rounding_error_sd: 0.0
+            })
+            .unwrap(),
+            1
+        );
     }
 
     #[test]
     fn test_count_edge_cases() {
-        assert!(closure_count(1.0, 0.0, 0, 1, 5, 0.0, 0.0).is_err()); // n=0
-        assert!(closure_count(1.0, 0.0, 1, 1, 5, 0.0, 0.0).is_err()); // n=1
-        assert!(closure_count(1.0, 0.0, 5, 3, 2, 0.0, 0.0).is_err()); // invalid scale
+        assert!(closure_count(Summary {
+            mean: 1.0,
+            sd: 0.0,
+            n: 0,
+            scale_min: 1,
+            scale_max: 5,
+            rounding_error_mean: 0.0,
+            rounding_error_sd: 0.0
+        })
+        .is_err()); // n=0
+        assert!(closure_count(Summary {
+            mean: 1.0,
+            sd: 0.0,
+            n: 1,
+            scale_min: 1,
+            scale_max: 5,
+            rounding_error_mean: 0.0,
+            rounding_error_sd: 0.0
+        })
+        .is_err()); // n=1
+        assert!(closure_count(Summary {
+            mean: 1.0,
+            sd: 0.0,
+            n: 5,
+            scale_min: 3,
+            scale_max: 2,
+            rounding_error_mean: 0.0,
+            rounding_error_sd: 0.0
+        })
+        .is_err()); // invalid scale
     }
 
     #[test]
@@ -647,12 +721,32 @@ mod tests {
         let re_sd = 0.05;
 
         let results = closure_parallel::<f64, i32>(
-            mean, sd, n, scale_min, scale_max, re_mean, re_sd, 1, None, None, None,
+            Summary {
+                mean,
+                sd,
+                n,
+                scale_min,
+                scale_max,
+                rounding_error_mean: re_mean,
+                rounding_error_sd: re_sd,
+            },
+            None,
+            None,
+            None,
         )
         .unwrap();
         let expected = results.results.len() as u64;
 
-        let counted = closure_count(mean, sd, n, scale_min, scale_max, re_mean, re_sd).unwrap();
+        let counted = closure_count(Summary {
+            mean,
+            sd,
+            n,
+            scale_min,
+            scale_max,
+            rounding_error_mean: re_mean,
+            rounding_error_sd: re_sd,
+        })
+        .unwrap();
         assert_eq!(
             counted, expected,
             "count={counted} but closure_parallel found {expected}"
@@ -672,12 +766,32 @@ mod tests {
         let re_sd = 0.1_f64;
 
         let results = closure_parallel::<f64, i32>(
-            mean, sd, n, scale_min, scale_max, re_mean, re_sd, 1, None, None, None,
+            Summary {
+                mean,
+                sd,
+                n,
+                scale_min,
+                scale_max,
+                rounding_error_mean: re_mean,
+                rounding_error_sd: re_sd,
+            },
+            None,
+            None,
+            None,
         )
         .unwrap();
         let expected = results.results.len() as u64;
 
-        let counted = closure_count(mean, sd, n, scale_min, scale_max, re_mean, re_sd).unwrap();
+        let counted = closure_count(Summary {
+            mean,
+            sd,
+            n,
+            scale_min,
+            scale_max,
+            rounding_error_mean: re_mean,
+            rounding_error_sd: re_sd,
+        })
+        .unwrap();
         assert_eq!(
             counted, expected,
             "count={counted} but closure_parallel found {expected}"
@@ -688,7 +802,16 @@ mod tests {
     fn test_count_moderate_case() {
         // n=10, scale=[1,7], mean=3.0, sd=2.0 — the benchmark from the plan
         // We just verify it completes quickly and returns a nonzero count.
-        let count = closure_count(3.0, 2.0, 10, 1, 7, 0.0, 0.0).unwrap();
+        let count = closure_count(Summary {
+            mean: 3.0,
+            sd: 2.0,
+            n: 10,
+            scale_min: 1,
+            scale_max: 7,
+            rounding_error_mean: 0.0,
+            rounding_error_sd: 0.0,
+        })
+        .unwrap();
         assert!(count > 0, "Expected nonzero count for n=10 benchmark case");
     }
 
@@ -706,11 +829,32 @@ mod tests {
     ) {
         use crate::closure_parallel;
 
-        let counted = closure_count(mean, sd, n, smin, smax, re_m, re_s).unwrap();
+        let counted = closure_count(Summary {
+            mean,
+            sd,
+            n,
+            scale_min: smin,
+            scale_max: smax,
+            rounding_error_mean: re_m,
+            rounding_error_sd: re_s,
+        })
+        .unwrap();
 
-        let results =
-            closure_parallel::<f64, i32>(mean, sd, n, smin, smax, re_m, re_s, 1, None, None, None)
-                .unwrap();
+        let results = closure_parallel::<f64, i32>(
+            Summary {
+                mean,
+                sd,
+                n,
+                scale_min: smin,
+                scale_max: smax,
+                rounding_error_mean: re_m,
+                rounding_error_sd: re_s,
+            },
+            None,
+            None,
+            None,
+        )
+        .unwrap();
         let enumerated = results.results.len() as u64;
 
         assert_eq!(
@@ -829,9 +973,21 @@ mod tests {
         use crate::closure_parallel;
         use crate::modality::unimodality_deficit;
 
-        let results =
-            closure_parallel::<f64, i32>(mean, sd, n, smin, smax, re_m, re_s, 1, None, None, None)
-                .unwrap();
+        let results = closure_parallel::<f64, i32>(
+            Summary {
+                mean,
+                sd,
+                n,
+                scale_min: smin,
+                scale_max: smax,
+                rounding_error_mean: re_m,
+                rounding_error_sd: re_s,
+            },
+            None,
+            None,
+            None,
+        )
+        .unwrap();
         let k = (smax - smin + 1) as usize;
         let empty = || CountTable {
             n_samples: 0,
@@ -881,7 +1037,16 @@ mod tests {
             (1.0, 3.0, 5, 1, 3, 0.05, 0.05),
         ];
         for &(mean, sd, n, smin, smax, re_m, re_s) in cases {
-            let details = closure_count_details(mean, sd, n, smin, smax, re_m, re_s).unwrap();
+            let details = closure_count_details(Summary {
+                mean,
+                sd,
+                n,
+                scale_min: smin,
+                scale_max: smax,
+                rounding_error_mean: re_m,
+                rounding_error_sd: re_s,
+            })
+            .unwrap();
             let (all, single_peak) = tables_by_listing(mean, sd, n, smin, smax, re_m, re_s);
             let label = format!("mean {mean}, sd {sd}, n {n}, scale {smin}..={smax}");
             assert_eq!(details.values, (smin..=smax).collect::<Vec<_>>(), "{label}");
@@ -889,7 +1054,16 @@ mod tests {
             assert_eq!(details.single_peak, single_peak, "{label}: single-peaked");
             assert_eq!(
                 details.all.n_samples,
-                closure_count(mean, sd, n, smin, smax, re_m, re_s).unwrap(),
+                closure_count(Summary {
+                    mean,
+                    sd,
+                    n,
+                    scale_min: smin,
+                    scale_max: smax,
+                    rounding_error_mean: re_m,
+                    rounding_error_sd: re_s
+                })
+                .unwrap(),
                 "{label}"
             );
         }
@@ -899,21 +1073,48 @@ mod tests {
     fn test_details_ranges_and_means() {
         // n = 5 on 1–7 at mean 4.00 and SD 1.73: samples exist, but every one
         // has a dip, since no single-peaked sample of 5 values reaches that SD.
-        let d = closure_count_details(4.0, 1.73, 5, 1, 7, 0.005, 0.005).unwrap();
+        let d = closure_count_details(Summary {
+            mean: 4.0,
+            sd: 1.73,
+            n: 5,
+            scale_min: 1,
+            scale_max: 7,
+            rounding_error_mean: 0.005,
+            rounding_error_sd: 0.005,
+        })
+        .unwrap();
         assert!(d.all.n_samples > 0);
         assert_eq!(d.single_peak.n_samples, 0);
         assert!(d.single_peak.count_lo().is_empty());
         assert!(d.single_peak.count_mean().is_empty());
 
         // {2, 2, 2, 2} is the only sample.
-        let d = closure_count_details(2.0, 0.0, 4, 1, 3, 0.0, 0.0).unwrap();
+        let d = closure_count_details(Summary {
+            mean: 2.0,
+            sd: 0.0,
+            n: 4,
+            scale_min: 1,
+            scale_max: 3,
+            rounding_error_mean: 0.0,
+            rounding_error_sd: 0.0,
+        })
+        .unwrap();
         assert_eq!(d.all.count_lo(), vec![0, 4, 0]);
         assert_eq!(d.all.count_hi(), vec![0, 4, 0]);
         assert_eq!(d.all.count_mean(), vec![0.0, 4.0, 0.0]);
         assert_eq!(d.single_peak, d.all);
 
         // Means of the counts sum to n.
-        let d = closure_count_details(3.0, 1.2, 20, 1, 5, 0.05, 0.05).unwrap();
+        let d = closure_count_details(Summary {
+            mean: 3.0,
+            sd: 1.2,
+            n: 20,
+            scale_min: 1,
+            scale_max: 5,
+            rounding_error_mean: 0.05,
+            rounding_error_sd: 0.05,
+        })
+        .unwrap();
         let total: f64 = d.all.count_mean().iter().sum();
         assert!((total - 20.0).abs() < 1e-9);
     }
@@ -930,7 +1131,16 @@ mod tests {
             (5.5, 2.5, 100, 1, 10),
         ] {
             let t = std::time::Instant::now();
-            let d = closure_count_details(mean, sd, n, smin, smax, 0.005, 0.005).unwrap();
+            let d = closure_count_details(Summary {
+                mean,
+                sd,
+                n,
+                scale_min: smin,
+                scale_max: smax,
+                rounding_error_mean: 0.005,
+                rounding_error_sd: 0.005,
+            })
+            .unwrap();
             println!(
                 "n = {n} on {smin}..={smax}, mean {mean}, sd {sd}: {} samples, {} single-peaked, {:.2?}",
                 d.all.n_samples,

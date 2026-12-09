@@ -9,7 +9,7 @@ use std::io::Result;
 use csv::WriterBuilder;
 use indicatif::{ProgressBar, ProgressStyle};
 
-use closure_core::closure_parallel;
+use closure_core::{closure_parallel, Summary};
 
 fn main() -> std::io::Result<()> {
     println!("Running test harness...");
@@ -44,14 +44,15 @@ fn write_closure_csv(
 
     // Compute results (only this part is timed)
     let result = closure_parallel(
-        mean,
-        sd,
-        n,
-        scale_min.try_into().unwrap(),
-        scale_max.try_into().unwrap(),
-        rounding_error_mean,
-        rounding_error_sd,
-        1,
+        Summary {
+            mean,
+            sd,
+            n,
+            scale_min: scale_min.try_into().unwrap(),
+            scale_max: scale_max.try_into().unwrap(),
+            rounding_error_mean,
+            rounding_error_sd,
+        },
         None,
         None,
         None,

@@ -1,20 +1,22 @@
-use closure_core::{sprite_parallel, RestrictionsOption};
+use closure_core::{sprite_parallel, RestrictionsOption, Summary};
 
 fn main() {
     let result = sprite_parallel(
-        2.2,  // mean
-        1.3,  // sd
-        23,   // n
-        1,    // scale_min
-        5,    // scale_max
-        0.05, // rounding_error_mean
-        0.05, // rounding_error_sd
-        1,    // items
-        None, // restrictions_exact
+        Summary {
+            mean: 2.2,
+            sd: 1.3,
+            n: 23,
+            scale_min: 1,
+            scale_max: 5,
+            rounding_error_mean: 0.05,
+            rounding_error_sd: 0.05,
+        },
+        1,
+        None,
         RestrictionsOption::Null,
-        None,    // parquet_config
-        Some(5), // stop_after
-        None,    // prominence
+        None,
+        Some(5),
+        None,
     )
     .unwrap();
 

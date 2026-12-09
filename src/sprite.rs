@@ -4,7 +4,7 @@ use crate::sprite_types::{OccurrenceConstraints, RestrictionsMinimum, Restrictio
 use crate::{
     counts_to_result_list, FloatType, IntegerType, ParameterError, ParquetConfig,
     ProminenceThresholds, ResultListFromMeanSdN, SampleCounts, SampleFormat, SearchBounds,
-    StreamingConfig, StreamingFrequencyState, StreamingResult, ValueGrid, MAX_GRID_WIDTH,
+    StreamingConfig, StreamingFrequencyState, StreamingResult, Summary, ValueGrid, MAX_GRID_WIDTH,
 };
 use num::NumCast;
 use rand::prelude::*;
@@ -107,15 +107,8 @@ where
 }
 
 /// Internal function to build and validate SPRITE parameters
-#[allow(clippy::too_many_arguments)]
 fn build_sprite_params<T, U>(
-    mean: T,
-    sd: T,
-    n: U,
-    scale_min: U,
-    scale_max: U,
-    rounding_error_mean: T,
-    rounding_error_sd: T,
+    summary: Summary<T, U>,
     items: u32,
     restrictions_exact: Option<HashMap<i32, usize>>,
     restrictions_minimum: RestrictionsOption,
@@ -128,7 +121,8 @@ where
     // at least 2, a scale of at least two values within ±21,474,836 (the
     // output grid keys values in hundredths as an i32), and a finite mean, SD
     // and rounding errors, none of them negative.
-    crate::ClosureInputs::new(
+    crate::ClosureInputs::new(summary)?;
+    let Summary {
         mean,
         sd,
         n,
@@ -136,7 +130,7 @@ where
         scale_max,
         rounding_error_mean,
         rounding_error_sd,
-    )?;
+    } = summary;
     let to_i32 = |v: &U| U::to_i32(v).expect("the scale was validated");
     let (scale_min_i32, scale_max_i32) = (to_i32(&scale_min), to_i32(&scale_max));
     let to_f64 = |x: &T| T::to_f64(x).expect("the inputs were validated");
@@ -519,6 +513,8 @@ impl<U: IntegerType> SpriteParams<U> {
 
 /// SPRITE technique: sample parameter reconstruction via iterative techniques
 pub struct Sprite {
+    /// Number of items averaged; see [`sprite_parallel`].
+    pub items: u32,
     pub restrictions_exact: Option<HashMap<i32, usize>>,
     pub restrictions_minimum: RestrictionsOption,
 }
@@ -532,27 +528,14 @@ impl<U: IntegerType> crate::SampleFormat<U> for Sprite {
 impl<T: FloatType, U: IntegerType + 'static> crate::Technique<T, U> for Sprite {
     fn run(
         &mut self,
-        mean: T,
-        sd: T,
-        n: U,
-        scale_min: U,
-        scale_max: U,
-        rounding_error_mean: T,
-        rounding_error_sd: T,
-        items: u32,
+        summary: Summary<T, U>,
         parquet_config: Option<ParquetConfig>,
         stop_after: Option<usize>,
         prominence: Option<ProminenceThresholds>,
     ) -> Result<ResultListFromMeanSdN<U>, ParameterError> {
         sprite_parallel(
-            mean,
-            sd,
-            n,
-            scale_min,
-            scale_max,
-            rounding_error_mean,
-            rounding_error_sd,
-            items,
+            summary,
+            self.items,
             self.restrictions_exact.clone(),
             self.restrictions_minimum.clone(),
             parquet_config,
@@ -563,27 +546,14 @@ impl<T: FloatType, U: IntegerType + 'static> crate::Technique<T, U> for Sprite {
 
     fn run_streaming(
         &mut self,
-        mean: T,
-        sd: T,
-        n: U,
-        scale_min: U,
-        scale_max: U,
-        rounding_error_mean: T,
-        rounding_error_sd: T,
-        items: u32,
+        summary: Summary<T, U>,
         config: StreamingConfig,
         stop_after: Option<usize>,
         prominence: Option<ProminenceThresholds>,
     ) -> Result<StreamingResult, ParameterError> {
         sprite_parallel_streaming(
-            mean,
-            sd,
-            n,
-            scale_min,
-            scale_max,
-            rounding_error_mean,
-            rounding_error_sd,
-            items,
+            summary,
+            self.items,
             self.restrictions_exact.clone(),
             self.restrictions_minimum.clone(),
             config,
@@ -598,18 +568,11 @@ impl<T: FloatType, U: IntegerType + 'static> crate::Technique<T, U> for Sprite {
 /// This is the SPRITE equivalent of `closure_parallel()`. It finds multiple possible
 /// distributions of raw data that match the given mean and standard deviation.
 ///
-/// # Arguments (matching CLOSURE parameter order)
-/// * `mean` - The target mean
-/// * `sd` - The target standard deviation
-/// * `n` - The number of observations (generic integer type)
-/// * `scale_min` - The minimum value on the scale (generic integer type)
-/// * `scale_max` - The maximum value on the scale (generic integer type).
-///   The scale may have at most 100,000 grid values, counting
-///   `(scale_max - scale_min) * items + 1`, because every sample is stored as
-///   one count per grid value
-/// * `rounding_error_mean` - A sample is accepted when its mean is within this
-///   distance of `mean`, inclusive — the same rule CLOSURE applies
-/// * `rounding_error_sd` - Likewise for the sample SD
+/// # Arguments
+/// * `summary` - The reported statistics and scale; see [`Summary`]. A
+///   sample is accepted by the same rule CLOSURE applies. The scale may have
+///   at most 100,000 grid values, counting `(scale_max - scale_min) * items +
+///   1`, because every sample is stored as one count per grid value
 /// * `items` - Number of items averaged (default 1)
 /// * `restrictions_exact` - Optional exact count requirements for specific
 ///   values, keyed in hundredths of a scale point (`300` is the value 3)
@@ -630,25 +593,32 @@ impl<T: FloatType, U: IntegerType + 'static> crate::Technique<T, U> for Sprite {
 /// does not divide 100; see [`crate::ResultsTable::sample`].
 ///
 /// # Example
-/// ```no_run
-/// use closure_core::{sprite_parallel, RestrictionsOption};
-///
-/// let results = sprite_parallel(
-///     2.2_f64, 1.3_f64, 20, 1, 5,
-///     0.05, 0.05, 1,
-///     None, RestrictionsOption::Null,
-///     None, Some(5), None,
-/// ).unwrap();
 /// ```
-#[allow(clippy::too_many_arguments)]
+/// use closure_core::{sprite_parallel, RestrictionsOption, Summary};
+///
+/// let summary = Summary {
+///     mean: 2.2,
+///     sd: 1.3,
+///     n: 20,
+///     scale_min: 1,
+///     scale_max: 5,
+///     rounding_error_mean: 0.05,
+///     rounding_error_sd: 0.05,
+/// };
+/// let results = sprite_parallel(
+///     summary,
+///     1,
+///     None,
+///     RestrictionsOption::default(),
+///     None,
+///     Some(5),
+///     None,
+/// )
+/// .unwrap();
+/// assert!(results.results.len() <= 5);
+/// ```
 pub fn sprite_parallel<T, U>(
-    mean: T,
-    sd: T,
-    n: U,
-    scale_min: U,
-    scale_max: U,
-    rounding_error_mean: T,
-    rounding_error_sd: T,
+    summary: Summary<T, U>,
     items: u32,
     restrictions_exact: Option<HashMap<i32, usize>>,
     restrictions_minimum: RestrictionsOption,
@@ -662,18 +632,12 @@ where
 {
     let thresholds = crate::checked_thresholds(prominence)?;
     // Build and validate parameters
-    let params = build_sprite_params(
-        mean,
-        sd,
-        n,
+    let params = build_sprite_params(summary, items, restrictions_exact, restrictions_minimum)?;
+    let Summary {
         scale_min,
         scale_max,
-        rounding_error_mean,
-        rounding_error_sd,
-        items,
-        restrictions_exact,
-        restrictions_minimum,
-    )?;
+        ..
+    } = summary;
 
     // Tabulate onto the shared value grid. SPRITE searches on its own
     // `scale_factor` lattice; the grid is the same lattice expressed in
@@ -720,18 +684,11 @@ where
 /// - You only need file output, not in-memory processing
 /// - Memory efficiency is critical
 ///
-/// # Arguments (matching CLOSURE parameter order)
-/// * `mean` - The target mean
-/// * `sd` - The target standard deviation
-/// * `n` - The number of observations (generic integer type)
-/// * `scale_min` - The minimum value on the scale (generic integer type)
-/// * `scale_max` - The maximum value on the scale (generic integer type).
-///   The scale may have at most 100,000 grid values, counting
-///   `(scale_max - scale_min) * items + 1`, because every sample is stored as
-///   one count per grid value
-/// * `rounding_error_mean` - A sample is accepted when its mean is within this
-///   distance of `mean`, inclusive — the same rule CLOSURE applies
-/// * `rounding_error_sd` - Likewise for the sample SD
+/// # Arguments
+/// * `summary` - The reported statistics and scale; see [`Summary`]. A
+///   sample is accepted by the same rule CLOSURE applies. The scale may have
+///   at most 100,000 grid values, counting `(scale_max - scale_min) * items +
+///   1`, because every sample is stored as one count per grid value
 /// * `items` - Number of items averaged (default 1)
 /// * `restrictions_exact` - Optional exact count requirements for specific
 ///   values, keyed in hundredths of a scale point (`300` is the value 3)
@@ -747,15 +704,8 @@ where
 ///
 /// # Returns
 /// A `Result<StreamingResult, ParameterError>` with the total count and file path.
-#[allow(clippy::too_many_arguments)]
 pub fn sprite_parallel_streaming<T, U>(
-    mean: T,
-    sd: T,
-    n: U,
-    scale_min: U,
-    scale_max: U,
-    rounding_error_mean: T,
-    rounding_error_sd: T,
+    summary: Summary<T, U>,
     items: u32,
     restrictions_exact: Option<HashMap<i32, usize>>,
     restrictions_minimum: RestrictionsOption,
@@ -772,18 +722,12 @@ where
     use std::collections::HashMap;
 
     // Build and validate parameters
-    let params = build_sprite_params(
-        mean,
-        sd,
-        n,
+    let params = build_sprite_params(summary, items, restrictions_exact, restrictions_minimum)?;
+    let Summary {
         scale_min,
         scale_max,
-        rounding_error_mean,
-        rounding_error_sd,
-        items,
-        restrictions_exact,
-        restrictions_minimum,
-    )?;
+        ..
+    } = summary;
 
     let n_usize = U::to_usize(&params.n).unwrap();
 
@@ -1657,19 +1601,21 @@ pub mod tests {
     #[test]
     fn sprite_test_mean() {
         let results = sprite_parallel(
-            2.2_f64, // mean
-            1.3_f64, // sd
-            20,      // n (generic integer, inferred as i32)
-            1,       // scale_min
-            5,       // scale_max
-            0.05,    // rounding_error_mean (precision 1: 0.1^1/2 = 0.05)
-            0.05,    // rounding_error_sd (precision 1)
-            1,       // items
-            None,    // restrictions_exact
+            Summary {
+                mean: 2.2_f64,
+                sd: 1.3_f64,
+                n: 20,
+                scale_min: 1,
+                scale_max: 5,
+                rounding_error_mean: 0.05,
+                rounding_error_sd: 0.05,
+            },
+            1,
+            None,
             RestrictionsOption::RangeObserved,
-            None, // parquet_config
+            None,
             Some(5),
-            None, // stop_after (was n_distributions)
+            None,
         )
         .unwrap();
 
@@ -1683,19 +1629,21 @@ pub mod tests {
     #[test]
     fn sprite_test_sd() {
         let results = sprite_parallel(
-            2.2_f64, // mean
-            1.3_f64, // sd
-            20,      // n
-            1,       // scale_min
-            5,       // scale_max
-            0.05,    // rounding_error_mean (precision 1)
-            0.05,    // rounding_error_sd (precision 1)
-            1,       // items
-            None,    // restrictions_exact
+            Summary {
+                mean: 2.2_f64,
+                sd: 1.3_f64,
+                n: 20,
+                scale_min: 1,
+                scale_max: 5,
+                rounding_error_mean: 0.05,
+                rounding_error_sd: 0.05,
+            },
+            1,
+            None,
             RestrictionsOption::RangeObserved,
-            None, // parquet_config
+            None,
             Some(5),
-            None, // stop_after
+            None,
         )
         .unwrap();
 
@@ -1730,19 +1678,21 @@ pub mod tests {
         let target_runs = 5000;
 
         let results = sprite_parallel(
-            test_mean,
-            test_sd,
-            test_n,
-            1,
-            50,
-            rounding_error_mean,
-            rounding_error_sd,
+            Summary {
+                mean: test_mean,
+                sd: test_sd,
+                n: test_n,
+                scale_min: 1,
+                scale_max: 50,
+                rounding_error_mean,
+                rounding_error_sd,
+            },
             1,
             None,
             RestrictionsOption::RangeObserved,
-            None, // parquet_config
+            None,
             Some(target_runs),
-            None, // stop_after
+            None,
         )
         .unwrap();
 
@@ -1789,19 +1739,21 @@ pub mod tests {
         let rounding_error_sd = 0.05;
 
         let result = sprite_parallel_streaming::<f64, i32>(
-            expected_mean,
-            expected_sd,
-            expected_n,
-            1, // scale_min
-            5, // scale_max
-            rounding_error_mean,
-            rounding_error_sd,
-            1,    // items
-            None, // restrictions_exact
+            Summary {
+                mean: expected_mean,
+                sd: expected_sd,
+                n: expected_n,
+                scale_min: 1,
+                scale_max: 5,
+                rounding_error_mean,
+                rounding_error_sd,
+            },
+            1,
+            None,
             RestrictionsOption::RangeObserved,
             config,
             Some(3),
-            None, // stop_after - only generate 3 samples for faster testing
+            None,
         )
         .unwrap();
 
@@ -1909,19 +1861,21 @@ pub mod tests {
         let _ = std::fs::create_dir("test_sprite_parquet");
 
         let results = sprite_parallel::<f64, i32>(
-            2.2_f64, // mean
-            1.3_f64, // sd
-            20,      // n
-            1,       // scale_min
-            5,       // scale_max
-            0.05,    // rounding_error_mean (precision 1)
-            0.05,    // rounding_error_sd (precision 1)
-            1,       // items
-            None,    // restrictions_exact
+            Summary {
+                mean: 2.2_f64,
+                sd: 1.3_f64,
+                n: 20,
+                scale_min: 1,
+                scale_max: 5,
+                rounding_error_mean: 0.05,
+                rounding_error_sd: 0.05,
+            },
+            1,
+            None,
             RestrictionsOption::RangeObserved,
-            Some(config), // parquet_config
+            Some(config),
             Some(5),
-            None, // stop_after
+            None,
         )
         .unwrap();
 
@@ -1967,13 +1921,15 @@ pub mod tests {
     #[test]
     fn test_lp_stopping_criterion_not_premature() {
         let results = sprite_parallel(
-            3.0_f64,
-            1.0_f64,
-            100_i32,
-            1,
-            5,
-            0.05,
-            0.05,
+            Summary {
+                mean: 3.0_f64,
+                sd: 1.0_f64,
+                n: 100_i32,
+                scale_min: 1,
+                scale_max: 5,
+                rounding_error_mean: 0.05,
+                rounding_error_sd: 0.05,
+            },
             1,
             None,
             RestrictionsOption::RangeObserved,
@@ -2021,13 +1977,15 @@ pub mod tests {
         // to pass the precheck and search to no avail.
         let params = |sd: f64| {
             build_sprite_params::<f64, i32>(
-                3.2,
-                sd,
-                5,
-                1,
-                5,
-                0.005,
-                0.005,
+                Summary {
+                    mean: 3.2,
+                    sd,
+                    n: 5,
+                    scale_min: 1,
+                    scale_max: 5,
+                    rounding_error_mean: 0.005,
+                    rounding_error_sd: 0.005,
+                },
                 1,
                 None,
                 RestrictionsOption::Null,
@@ -2044,13 +2002,15 @@ pub mod tests {
         exact.insert(300, 3);
         let fixed = |sd: f64| {
             build_sprite_params::<f64, i32>(
-                3.2,
-                sd,
-                5,
-                1,
-                5,
-                0.005,
-                0.005,
+                Summary {
+                    mean: 3.2,
+                    sd,
+                    n: 5,
+                    scale_min: 1,
+                    scale_max: 5,
+                    rounding_error_mean: 0.005,
+                    rounding_error_sd: 0.005,
+                },
                 1,
                 Some(exact.clone()),
                 RestrictionsOption::Null,
@@ -2067,13 +2027,15 @@ pub mod tests {
         // move that raises the SD: the 2 to 1 and the 4 to 5. Random tries
         // hit it about once in n shifts, and attempts used to give up first.
         let params = build_sprite_params::<f64, i32>(
-            3.0,
-            2.0,
-            1000,
-            1,
-            5,
-            0.005,
-            0.001,
+            Summary {
+                mean: 3.0,
+                sd: 2.0,
+                n: 1000,
+                scale_min: 1,
+                scale_max: 5,
+                rounding_error_mean: 0.005,
+                rounding_error_sd: 0.001,
+            },
             1,
             None,
             RestrictionsOption::Null,
@@ -2109,13 +2071,15 @@ pub mod tests {
         // steps. Compensating only between neighbouring grid values, SPRITE
         // had no move at all here.
         let params = build_sprite_params::<f64, i32>(
-            4.17,
-            1.6,
-            6,
-            1,
-            5,
-            0.005,
-            0.005,
+            Summary {
+                mean: 4.17,
+                sd: 1.6,
+                n: 6,
+                scale_min: 1,
+                scale_max: 5,
+                rounding_error_mean: 0.005,
+                rounding_error_sd: 0.005,
+            },
             1,
             Some([(400, 1)].into_iter().collect()),
             RestrictionsOption::Null,
@@ -2170,13 +2134,15 @@ pub mod tests {
         for mean_x100 in (150..=450).step_by(7) {
             for sd_x100 in (20..=200).step_by(9) {
                 let Ok(params) = build_sprite_params::<f64, i32>(
-                    mean_x100 as f64 / 100.0,
-                    sd_x100 as f64 / 100.0,
-                    n as i32,
-                    1,
-                    5,
-                    0.05,
-                    0.005,
+                    Summary {
+                        mean: mean_x100 as f64 / 100.0,
+                        sd: sd_x100 as f64 / 100.0,
+                        n: n as i32,
+                        scale_min: 1,
+                        scale_max: 5,
+                        rounding_error_mean: 0.05,
+                        rounding_error_sd: 0.005,
+                    },
                     1,
                     None,
                     RestrictionsOption::Null,

@@ -2,7 +2,7 @@
 mod common;
 use common::CASES;
 
-use closure_core::{closure_count, closure_parallel};
+use closure_core::{closure_count, closure_parallel, Summary};
 use std::time::Instant;
 
 fn main() {
@@ -19,14 +19,15 @@ fn main() {
     // Untimed warm-up, so the first case doesn't pay for starting rayon's pool.
     let c = &CASES[0];
     closure_parallel::<f64, i32>(
-        c.mean,
-        c.sd,
-        c.n,
-        c.scale_min,
-        c.scale_max,
-        c.re_mean,
-        c.re_sd,
-        1,
+        Summary {
+            mean: c.mean,
+            sd: c.sd,
+            n: c.n,
+            scale_min: c.scale_min,
+            scale_max: c.scale_max,
+            rounding_error_mean: c.re_mean,
+            rounding_error_sd: c.re_sd,
+        },
         None,
         None,
         None,
@@ -35,28 +36,29 @@ fn main() {
 
     for c in CASES {
         let start = Instant::now();
-        let count = closure_count(
-            c.mean,
-            c.sd,
-            c.n,
-            c.scale_min,
-            c.scale_max,
-            c.re_mean,
-            c.re_sd,
-        )
+        let count = closure_count(Summary {
+            mean: c.mean,
+            sd: c.sd,
+            n: c.n,
+            scale_min: c.scale_min,
+            scale_max: c.scale_max,
+            rounding_error_mean: c.re_mean,
+            rounding_error_sd: c.re_sd,
+        })
         .unwrap();
         let t_count = start.elapsed();
 
         let start = Instant::now();
         let results = closure_parallel::<f64, i32>(
-            c.mean,
-            c.sd,
-            c.n,
-            c.scale_min,
-            c.scale_max,
-            c.re_mean,
-            c.re_sd,
-            1,
+            Summary {
+                mean: c.mean,
+                sd: c.sd,
+                n: c.n,
+                scale_min: c.scale_min,
+                scale_max: c.scale_max,
+                rounding_error_mean: c.re_mean,
+                rounding_error_sd: c.re_sd,
+            },
             None,
             None,
             None,

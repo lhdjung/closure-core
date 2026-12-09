@@ -176,6 +176,40 @@ pub enum ParameterError {
     Output(String),
 }
 
+/// What a study reports about one variable: its mean, SD and sample size,
+/// the scale it was measured on, and how far the mean and SD may lie from
+/// the reported values because of rounding.
+///
+/// Every technique takes these together, so a call names each value:
+///
+/// ```
+/// use closure_core::Summary;
+///
+/// let summary = Summary {
+///     mean: 5.0,
+///     sd: 2.78,
+///     n: 30,
+///     scale_min: 1,
+///     scale_max: 7,
+///     rounding_error_mean: 0.005,
+///     rounding_error_sd: 0.005,
+/// };
+/// ```
+///
+/// A sample is accepted when its mean is within `rounding_error_mean` of
+/// `mean` and its SD within `rounding_error_sd` of `sd`, inclusive. For
+/// values reported to two decimals that is 0.005.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Summary<T, U> {
+    pub mean: T,
+    pub sd: T,
+    pub n: U,
+    pub scale_min: U,
+    pub scale_max: U,
+    pub rounding_error_mean: T,
+    pub rounding_error_sd: T,
+}
+
 // Re-export sprite types needed for the public API
 pub use sprite::{sprite_parallel, sprite_parallel_streaming, Sprite};
 pub use sprite_types::{RestrictionsMinimum, RestrictionsOption};
@@ -185,18 +219,10 @@ pub use sprite_types::{RestrictionsMinimum, RestrictionsOption};
 /// Requiring [`SampleFormat`] is what keeps the techniques' results
 /// interchangeable: a technique chooses how it searches, never how its results
 /// are shaped or written.
-#[allow(clippy::too_many_arguments)]
 pub trait Technique<T: FloatType, U: IntegerType + 'static>: SampleFormat<U> {
     fn run(
         &mut self,
-        mean: T,
-        sd: T,
-        n: U,
-        scale_min: U,
-        scale_max: U,
-        rounding_error_mean: T,
-        rounding_error_sd: T,
-        items: u32,
+        summary: Summary<T, U>,
         parquet_config: Option<ParquetConfig>,
         stop_after: Option<usize>,
         prominence: Option<ProminenceThresholds>,
@@ -204,14 +230,7 @@ pub trait Technique<T: FloatType, U: IntegerType + 'static>: SampleFormat<U> {
 
     fn run_streaming(
         &mut self,
-        mean: T,
-        sd: T,
-        n: U,
-        scale_min: U,
-        scale_max: U,
-        rounding_error_mean: T,
-        rounding_error_sd: T,
-        items: u32,
+        summary: Summary<T, U>,
         config: StreamingConfig,
         stop_after: Option<usize>,
         prominence: Option<ProminenceThresholds>,
@@ -230,60 +249,22 @@ impl<U: IntegerType> SampleFormat<U> for Closure {
 impl<T: FloatType, U: IntegerType + 'static> Technique<T, U> for Closure {
     fn run(
         &mut self,
-        mean: T,
-        sd: T,
-        n: U,
-        scale_min: U,
-        scale_max: U,
-        rounding_error_mean: T,
-        rounding_error_sd: T,
-        items: u32,
+        summary: Summary<T, U>,
         parquet_config: Option<ParquetConfig>,
         stop_after: Option<usize>,
         prominence: Option<ProminenceThresholds>,
     ) -> Result<ResultListFromMeanSdN<U>, ParameterError> {
-        closure_parallel(
-            mean,
-            sd,
-            n,
-            scale_min,
-            scale_max,
-            rounding_error_mean,
-            rounding_error_sd,
-            items,
-            parquet_config,
-            stop_after,
-            prominence,
-        )
+        closure_parallel(summary, parquet_config, stop_after, prominence)
     }
 
     fn run_streaming(
         &mut self,
-        mean: T,
-        sd: T,
-        n: U,
-        scale_min: U,
-        scale_max: U,
-        rounding_error_mean: T,
-        rounding_error_sd: T,
-        items: u32,
+        summary: Summary<T, U>,
         config: StreamingConfig,
         stop_after: Option<usize>,
         prominence: Option<ProminenceThresholds>,
     ) -> Result<StreamingResult, ParameterError> {
-        closure_parallel_streaming(
-            mean,
-            sd,
-            n,
-            scale_min,
-            scale_max,
-            rounding_error_mean,
-            rounding_error_sd,
-            items,
-            config,
-            stop_after,
-            prominence,
-        )
+        closure_parallel_streaming(summary, config, stop_after, prominence)
     }
 }
 
@@ -1149,14 +1130,17 @@ pub(crate) struct ClosureInputs {
 
 impl ClosureInputs {
     pub(crate) fn new<T: FloatType, U: IntegerType>(
-        mean: T,
-        sd: T,
-        n: U,
-        scale_min: U,
-        scale_max: U,
-        rounding_error_mean: T,
-        rounding_error_sd: T,
+        summary: Summary<T, U>,
     ) -> Result<Self, ParameterError> {
+        let Summary {
+            mean,
+            sd,
+            n,
+            scale_min,
+            scale_max,
+            rounding_error_mean,
+            rounding_error_sd,
+        } = summary;
         let invalid = |msg: &str| Err(ParameterError::InputValidation(msg.to_string()));
         let (Some(n_i64), Some(scale_min), Some(scale_max)) =
             (U::to_i64(&n), U::to_i64(&scale_min), U::to_i64(&scale_max))
@@ -1213,29 +1197,13 @@ impl ClosureInputs {
 }
 
 impl ClosureSearchContext {
-    fn new<T: FloatType, U: IntegerType>(
-        mean: T,
-        sd: T,
-        n: U,
-        scale_min: U,
-        scale_max: U,
-        rounding_error_mean: T,
-        rounding_error_sd: T,
-    ) -> Result<Self, ParameterError> {
+    fn new<T: FloatType, U: IntegerType>(summary: Summary<T, U>) -> Result<Self, ParameterError> {
         let ClosureInputs {
             n,
             scale_min,
             scale_max,
             bounds,
-        } = ClosureInputs::new(
-            mean,
-            sd,
-            n,
-            scale_min,
-            scale_max,
-            rounding_error_mean,
-            rounding_error_sd,
-        )?;
+        } = ClosureInputs::new(summary)?;
         if n > MAX_LISTING_N {
             return Err(ParameterError::InputValidation(format!(
                 "n is {n}, but CLOSURE lists samples for n up to {MAX_LISTING_N}: its search \
@@ -2212,21 +2180,13 @@ fn seed_state(
 /// For large result sets, use `closure_parallel_streaming()` instead.
 ///
 /// # Parameters
-/// - `items`: Number of items averaged (must be 1 for CLOSURE)
+/// - `summary`: The reported statistics and scale; see [`Summary`].
 /// - `stop_after`: Optional limit on number of samples to find. If None, finds all samples.
 /// - `prominence`: Cutoffs for the shape classification, as fractions of `n`.
 ///   `None` uses the defaults, which are conventions; see
 ///   [`ProminenceThresholds`].
-#[allow(clippy::too_many_arguments)]
 pub fn closure_parallel<T, U>(
-    mean: T,
-    sd: T,
-    n: U,
-    scale_min: U,
-    scale_max: U,
-    rounding_error_mean: T,
-    rounding_error_sd: T,
-    items: u32,
+    summary: Summary<T, U>,
     parquet_config: Option<ParquetConfig>,
     stop_after: Option<usize>,
     prominence: Option<ProminenceThresholds>,
@@ -2235,21 +2195,8 @@ where
     T: FloatType,
     U: IntegerType + 'static,
 {
-    if items != 1 {
-        return Err(ParameterError::InputValidation(
-            "CLOSURE requires items == 1".to_string(),
-        ));
-    }
     let thresholds = checked_thresholds(prominence)?;
-    let ctx = ClosureSearchContext::new(
-        mean,
-        sd,
-        n,
-        scale_min,
-        scale_max,
-        rounding_error_mean,
-        rounding_error_sd,
-    )?;
+    let ctx = ClosureSearchContext::new(summary)?;
     let n_usize = ctx.n;
     let seeds = closure_seeds(&ctx);
 
@@ -2308,7 +2255,7 @@ where
 
     // Calculate all statistics
     let counts = SampleCounts::from_flat(
-        <Closure as SampleFormat<U>>::value_grid(scale_min, scale_max, items),
+        <Closure as SampleFormat<U>>::value_grid(summary.scale_min, summary.scale_max, 1),
         n_usize,
         results,
     );
@@ -2964,22 +2911,14 @@ pub(crate) fn join_writer(
 /// Returns a StreamingResult with the total count and file path.
 ///
 /// # Parameters
-/// - `items`: Number of items averaged (must be 1 for CLOSURE)
+/// - `summary`: The reported statistics and scale; see [`Summary`].
 /// - `stop_after`: Optional limit on number of samples to find. If None, finds
 ///   all samples.
 /// - `prominence`: Cutoffs for the shape classification, as fractions of `n`.
 ///   `None` uses the defaults, which are conventions; see
 ///   [`ProminenceThresholds`].
-#[allow(clippy::too_many_arguments)]
 pub fn closure_parallel_streaming<T, U>(
-    mean: T,
-    sd: T,
-    n: U,
-    scale_min: U,
-    scale_max: U,
-    rounding_error_mean: T,
-    rounding_error_sd: T,
-    items: u32,
+    summary: Summary<T, U>,
     config: StreamingConfig,
     stop_after: Option<usize>,
     prominence: Option<ProminenceThresholds>,
@@ -2988,21 +2927,8 @@ where
     T: FloatType,
     U: IntegerType + 'static,
 {
-    if items != 1 {
-        return Err(ParameterError::InputValidation(
-            "CLOSURE requires items == 1".to_string(),
-        ));
-    }
     let thresholds = checked_thresholds(prominence)?;
-    let ctx = ClosureSearchContext::new(
-        mean,
-        sd,
-        n,
-        scale_min,
-        scale_max,
-        rounding_error_mean,
-        rounding_error_sd,
-    )?;
+    let ctx = ClosureSearchContext::new(summary)?;
     let n_usize = ctx.n;
 
     // Setup channels for streaming results
@@ -3033,22 +2959,22 @@ where
         None => {
             let to_f64 = |x: T| x.to_f64().unwrap_or(f64::NAN);
             let to_i32 = |x: U| x.to_i32().unwrap_or(i32::MAX);
-            closure_count(
-                to_f64(mean),
-                to_f64(sd),
-                to_i32(n),
-                to_i32(scale_min),
-                to_i32(scale_max),
-                to_f64(rounding_error_mean),
-                to_f64(rounding_error_sd),
-            )
+            closure_count(Summary {
+                mean: to_f64(summary.mean),
+                sd: to_f64(summary.sd),
+                n: to_i32(summary.n),
+                scale_min: to_i32(summary.scale_min),
+                scale_max: to_i32(summary.scale_max),
+                rounding_error_mean: to_f64(summary.rounding_error_mean),
+                rounding_error_sd: to_f64(summary.rounding_error_sd),
+            })
             .ok()
             .map(|c| usize::try_from(c).unwrap_or(usize::MAX))
         }
     };
 
     // The value grid every result in this run is indexed on.
-    let grid = <Closure as SampleFormat<U>>::value_grid(scale_min, scale_max, items);
+    let grid = <Closure as SampleFormat<U>>::value_grid(summary.scale_min, summary.scale_max, 1);
     let grid_len = grid.len();
 
     // Shared state for tracking min/max horns frequencies
@@ -3498,9 +3424,16 @@ mod tests {
                 for mean_x10 in (lo * 10..=hi * 10).step_by(7) {
                     for sd_x10 in (0..=30).step_by(5) {
                         let (mean, sd) = (mean_x10 as f64 / 10.0, sd_x10 as f64 / 10.0);
-                        let ctx =
-                            ClosureSearchContext::new::<f64, i32>(mean, sd, n, lo, hi, 0.05, 0.05)
-                                .unwrap();
+                        let ctx = ClosureSearchContext::new::<f64, i32>(Summary {
+                            mean,
+                            sd,
+                            n,
+                            scale_min: lo,
+                            scale_max: hi,
+                            rounding_error_mean: 0.05,
+                            rounding_error_sd: 0.05,
+                        })
+                        .unwrap();
                         let whole = closure_branch(&[], &ctx, None);
                         let split: Vec<u32> = closure_seeds(&ctx)
                             .iter()
@@ -3525,9 +3458,16 @@ mod tests {
                 for mean_x10 in (lo * 10..=hi * 10).step_by(3) {
                     for sd_x10 in (0..=30).step_by(4) {
                         let (mean, sd) = (mean_x10 as f64 / 10.0, sd_x10 as f64 / 10.0);
-                        let ctx =
-                            ClosureSearchContext::new::<f64, i32>(mean, sd, n, lo, hi, 0.05, 0.05)
-                                .unwrap();
+                        let ctx = ClosureSearchContext::new::<f64, i32>(Summary {
+                            mean,
+                            sd,
+                            n,
+                            scale_min: lo,
+                            scale_max: hi,
+                            rounding_error_mean: 0.05,
+                            rounding_error_sd: 0.05,
+                        })
+                        .unwrap();
                         for seed in closure_seeds(&ctx) {
                             for limit in [usize::MAX, 2 * ctx.scale_range()] {
                                 let run = |search: BranchSearch| {
@@ -3765,9 +3705,21 @@ mod tests {
         // summed EMD per grid position. Check the shortcut against the thing it
         // is a shortcut for, on real result sets.
         for (mean, sd, n) in [(3.0, 1.13, 60), (3.5, 1.0, 52), (2.2, 1.3, 40)] {
-            let results =
-                closure_parallel(mean, sd, n, 1i32, 5i32, 0.005, 0.005, 1, None, None, None)
-                    .unwrap();
+            let results = closure_parallel(
+                Summary {
+                    mean,
+                    sd,
+                    n,
+                    scale_min: 1i32,
+                    scale_max: 5i32,
+                    rounding_error_mean: 0.005,
+                    rounding_error_sd: 0.005,
+                },
+                None,
+                None,
+                None,
+            )
+            .unwrap();
             let rows: Vec<Vec<u32>> = results.results.counts.rows().map(|r| r.to_vec()).collect();
             if rows.is_empty() {
                 continue;
@@ -3809,8 +3761,21 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let base = format!("{}/", dir.display());
 
-        let results =
-            closure_parallel(3.5, 1.5, 100, 1i32, 5i32, 0.01, 0.01, 1, None, None, None).unwrap();
+        let results = closure_parallel(
+            Summary {
+                mean: 3.5,
+                sd: 1.5,
+                n: 100,
+                scale_min: 1i32,
+                scale_max: 5i32,
+                rounding_error_mean: 0.01,
+                rounding_error_sd: 0.01,
+            },
+            None,
+            None,
+            None,
+        )
+        .unwrap();
         write_statistics_files(&base, &results).unwrap();
 
         assert_eq!(
@@ -3881,9 +3846,21 @@ mod tests {
 
     #[test]
     fn counts_are_a_lossless_encoding_of_closure_samples() {
-        let results =
-            closure_parallel::<f64, i32>(3.0, 1.0, 5, 1, 5, 0.05, 0.05, 1, None, None, None)
-                .unwrap();
+        let results = closure_parallel::<f64, i32>(
+            Summary {
+                mean: 3.0,
+                sd: 1.0,
+                n: 5,
+                scale_min: 1,
+                scale_max: 5,
+                rounding_error_mean: 0.05,
+                rounding_error_sd: 0.05,
+            },
+            None,
+            None,
+            None,
+        )
+        .unwrap();
         assert!(!results.results.is_empty());
 
         for i in 0..results.results.len() {
@@ -3917,14 +3894,15 @@ mod tests {
         let _ = std::fs::create_dir(sprite_dir);
 
         closure_parallel::<f64, i32>(
-            3.0,
-            1.0,
-            20,
-            1,
-            5,
-            0.05,
-            0.05,
-            1,
+            Summary {
+                mean: 3.0,
+                sd: 1.0,
+                n: 20,
+                scale_min: 1,
+                scale_max: 5,
+                rounding_error_mean: 0.05,
+                rounding_error_sd: 0.05,
+            },
             Some(ParquetConfig::new(format!("{closure_dir}/"), 100)),
             Some(20),
             None,
@@ -3932,13 +3910,15 @@ mod tests {
         .unwrap();
 
         sprite_parallel::<f64, i32>(
-            3.0,
-            1.0,
-            20,
-            1,
-            5,
-            0.05,
-            0.05,
+            Summary {
+                mean: 3.0,
+                sd: 1.0,
+                n: 20,
+                scale_min: 1,
+                scale_max: 5,
+                rounding_error_mean: 0.05,
+                rounding_error_sd: 0.05,
+            },
             1,
             None,
             RestrictionsOption::RangeObserved,
@@ -3978,13 +3958,15 @@ mod tests {
     fn sprite_tabulates_a_multi_item_grid() {
         // A five-item 1-5 scale: 21 grid values spaced 0.2 apart.
         let results = sprite_parallel::<f64, i32>(
-            3.0,
-            1.0,
-            20,
-            1,
-            5,
-            0.05,
-            0.05,
+            Summary {
+                mean: 3.0,
+                sd: 1.0,
+                n: 20,
+                scale_min: 1,
+                scale_max: 5,
+                rounding_error_mean: 0.05,
+                rounding_error_sd: 0.05,
+            },
             5,
             None,
             RestrictionsOption::Null,
@@ -4012,14 +3994,15 @@ mod tests {
         let _ = std::fs::create_dir(dir);
 
         let results = closure_parallel::<f64, i32>(
-            3.0,
-            1.0,
-            5,
-            1,
-            5,
-            0.05,
-            0.05,
-            1,
+            Summary {
+                mean: 3.0,
+                sd: 1.0,
+                n: 5,
+                scale_min: 1,
+                scale_max: 5,
+                rounding_error_mean: 0.05,
+                rounding_error_sd: 0.05,
+            },
             Some(ParquetConfig {
                 file_path: format!("{dir}/"),
                 batch_size: 100,
@@ -4157,16 +4140,18 @@ mod tests {
     fn test_closure_parallel_with_new_api() {
         // Test that the function returns valid statistics with new structure
         let results = closure_parallel::<f64, i32>(
-            3.0,  // mean
-            1.0,  // sd
-            5,    // n
-            1,    // scale_min
-            5,    // scale_max
-            0.05, // rounding_error_mean
-            0.05, // rounding_error_sd
-            1,    // items
-            None, // no parquet config
-            None, None, // no stop_after limit
+            Summary {
+                mean: 3.0,
+                sd: 1.0,
+                n: 5,
+                scale_min: 1,
+                scale_max: 5,
+                rounding_error_mean: 0.05,
+                rounding_error_sd: 0.05,
+            },
+            None,
+            None,
+            None,
         )
         .unwrap();
 
@@ -4227,17 +4212,18 @@ mod tests {
         let _ = std::fs::create_dir("test_output");
 
         let results = closure_parallel::<f64, i32>(
-            3.0,  // mean
-            1.0,  // sd
-            5,    // n
-            1,    // scale_min
-            5,    // scale_max
-            0.05, // rounding_error_mean
-            0.05, // rounding_error_sd
-            1,    // items
+            Summary {
+                mean: 3.0,
+                sd: 1.0,
+                n: 5,
+                scale_min: 1,
+                scale_max: 5,
+                rounding_error_mean: 0.05,
+                rounding_error_sd: 0.05,
+            },
             Some(config),
             None,
-            None, // no stop_after limit
+            None,
         )
         .unwrap();
 
@@ -4282,15 +4268,18 @@ mod tests {
         let _ = std::fs::create_dir("test_streaming");
 
         let result = closure_parallel_streaming::<f64, i32>(
-            3.0,  // mean
-            1.0,  // sd
-            5,    // n
-            1,    // scale_min
-            5,    // scale_max
-            0.05, // rounding_error_mean
-            0.05, // rounding_error_sd
-            1,    // items
-            config, None, None, // no stop_after limit
+            Summary {
+                mean: 3.0,
+                sd: 1.0,
+                n: 5,
+                scale_min: 1,
+                scale_max: 5,
+                rounding_error_mean: 0.05,
+                rounding_error_sd: 0.05,
+            },
+            config,
+            None,
+            None,
         )
         .unwrap();
 
@@ -4333,17 +4322,18 @@ mod tests {
         let _ = std::fs::create_dir("test_streaming_unsum");
 
         let result = closure_parallel_streaming::<f64, i32>(
-            3.0,  // mean
-            1.0,  // sd
-            5,    // n
-            1,    // scale_min
-            5,    // scale_max
-            0.05, // rounding_error_mean
-            0.05, // rounding_error_sd
-            1,    // items
+            Summary {
+                mean: 3.0,
+                sd: 1.0,
+                n: 5,
+                scale_min: 1,
+                scale_max: 5,
+                rounding_error_mean: 0.05,
+                rounding_error_sd: 0.05,
+            },
             config,
             Some(5),
-            None, // stop_after = 5
+            None,
         )
         .unwrap();
 
@@ -4385,15 +4375,18 @@ mod tests {
         let _ = std::fs::create_dir("test_streaming_large");
 
         let result = closure_parallel_streaming::<f64, i32>(
-            3.5,  // mean
-            0.5,  // sd
-            10,   // n (large enough for parallel path)
-            1,    // scale_min
-            5,    // scale_max
-            0.05, // rounding_error_mean
-            0.05, // rounding_error_sd
-            1,    // items
-            config, None, None, // no stop_after → main parallel path
+            Summary {
+                mean: 3.5,
+                sd: 0.5,
+                n: 10,
+                scale_min: 1,
+                scale_max: 5,
+                rounding_error_mean: 0.05,
+                rounding_error_sd: 0.05,
+            },
+            config,
+            None,
+            None,
         )
         .unwrap();
 
@@ -4426,16 +4419,18 @@ mod tests {
     fn test_stop_after_parameter() {
         // Test that stop_after limits the number of results
         let results_unlimited = closure_parallel::<f64, i32>(
-            3.0,  // mean
-            1.0,  // sd
-            80,   // n (increased sample size)
-            1,    // scale_min
-            5,    // scale_max
-            0.05, // rounding_error_mean
-            0.05, // rounding_error_sd
-            1,    // items
-            None, // no parquet config
-            None, None, // no stop_after limit
+            Summary {
+                mean: 3.0,
+                sd: 1.0,
+                n: 80,
+                scale_min: 1,
+                scale_max: 5,
+                rounding_error_mean: 0.05,
+                rounding_error_sd: 0.05,
+            },
+            None,
+            None,
+            None,
         )
         .unwrap();
 
@@ -4444,17 +4439,18 @@ mod tests {
 
         // Test with limit of 10
         let results_limited = closure_parallel::<f64, i32>(
-            3.0,  // mean
-            1.0,  // sd
-            80,   // n (increased sample size)
-            1,    // scale_min
-            5,    // scale_max
-            0.05, // rounding_error_mean
-            0.05, // rounding_error_sd
-            1,    // items
-            None, // no parquet config
+            Summary {
+                mean: 3.0,
+                sd: 1.0,
+                n: 80,
+                scale_min: 1,
+                scale_max: 5,
+                rounding_error_mean: 0.05,
+                rounding_error_sd: 0.05,
+            },
+            None,
             Some(10),
-            None, // stop after 10 samples
+            None,
         )
         .unwrap();
 
@@ -4464,17 +4460,18 @@ mod tests {
 
         // Test with limit of 1
         let results_one = closure_parallel::<f64, i32>(
-            3.0,  // mean
-            1.0,  // sd
-            80,   // n (increased sample size)
-            1,    // scale_min
-            5,    // scale_max
-            0.05, // rounding_error_mean
-            0.05, // rounding_error_sd
-            1,    // items
-            None, // no parquet config
+            Summary {
+                mean: 3.0,
+                sd: 1.0,
+                n: 80,
+                scale_min: 1,
+                scale_max: 5,
+                rounding_error_mean: 0.05,
+                rounding_error_sd: 0.05,
+            },
+            None,
             Some(1),
-            None, // stop after 1 sample
+            None,
         )
         .unwrap();
 

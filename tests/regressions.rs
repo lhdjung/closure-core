@@ -1,7 +1,9 @@
 //! Regression tests for correctness bugs found in the CLOSURE search, the DP
 //! counter and the streaming statistics. Each test names the failure it pins.
 
-use closure_core::{closure_count, closure_parallel, closure_parallel_streaming, StreamingConfig};
+use closure_core::{
+    closure_count, closure_parallel, closure_parallel_streaming, StreamingConfig, Summary,
+};
 use parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder;
 
 fn f64_cell(path: &str, column: &str) -> f64 {
@@ -41,27 +43,53 @@ fn a_seed_that_is_a_whole_sample_is_still_checked() {
     // At n = 2 a seed can hold the whole sample, so the search never enters
     // the loop that checks the sum and upper SD bounds. The terminal check
     // has to.
-    let results =
-        closure_parallel::<f64, i32>(3.0, 0.0, 2, 1, 5, 0.0, 0.0, 1, None, None, None).unwrap();
+    let results = closure_parallel::<f64, i32>(
+        Summary {
+            mean: 3.0,
+            sd: 0.0,
+            n: 2,
+            scale_min: 1,
+            scale_max: 5,
+            rounding_error_mean: 0.0,
+            rounding_error_sd: 0.0,
+        },
+        None,
+        None,
+        None,
+    )
+    .unwrap();
     let samples: Vec<Vec<i32>> = (0..results.results.len())
         .map(|i| results.results.sample(i))
         .collect();
     assert_eq!(samples, vec![vec![3, 3]]);
-    assert_eq!(closure_count(3.0, 0.0, 2, 1, 5, 0.0, 0.0).unwrap(), 1);
+    assert_eq!(
+        closure_count(Summary {
+            mean: 3.0,
+            sd: 0.0,
+            n: 2,
+            scale_min: 1,
+            scale_max: 5,
+            rounding_error_mean: 0.0,
+            rounding_error_sd: 0.0
+        })
+        .unwrap(),
+        1
+    );
 }
 
 #[test]
 fn stop_after_is_an_upper_bound_in_every_path() {
     for limit in [5, 150] {
         let results = closure_parallel::<f64, i32>(
-            3.0,
-            1.0,
-            40,
-            1,
-            5,
-            0.05,
-            0.05,
-            1,
+            Summary {
+                mean: 3.0,
+                sd: 1.0,
+                n: 40,
+                scale_min: 1,
+                scale_max: 5,
+                rounding_error_mean: 0.05,
+                rounding_error_sd: 0.05,
+            },
             None,
             Some(limit),
             None,
@@ -76,23 +104,66 @@ fn a_sample_exactly_on_a_bound_is_found() {
     // 3.24 * 25 is 81.00000000000001 in f64, so with no tolerance a sum of
     // exactly 81 used to fall outside the target interval in both the DFS and
     // the DP counter.
-    let results =
-        closure_parallel::<f64, i32>(3.24, 1.0, 25, 1, 5, 0.0, 0.05, 1, None, None, None).unwrap();
+    let results = closure_parallel::<f64, i32>(
+        Summary {
+            mean: 3.24,
+            sd: 1.0,
+            n: 25,
+            scale_min: 1,
+            scale_max: 5,
+            rounding_error_mean: 0.0,
+            rounding_error_sd: 0.05,
+        },
+        None,
+        None,
+        None,
+    )
+    .unwrap();
     assert!(!results.results.is_empty());
     assert_eq!(
         results.results.len() as u64,
-        closure_count(3.24, 1.0, 25, 1, 5, 0.0, 0.05).unwrap()
+        closure_count(Summary {
+            mean: 3.24,
+            sd: 1.0,
+            n: 25,
+            scale_min: 1,
+            scale_max: 5,
+            rounding_error_mean: 0.0,
+            rounding_error_sd: 0.05
+        })
+        .unwrap()
     );
 }
 
 #[test]
 fn the_counter_agrees_with_the_search_on_negative_scales() {
     for (mean, sd, n, lo, hi) in [(0.0, 1.5, 10, -3, 3), (-1.0, 1.0, 8, -3, 1)] {
-        let results =
-            closure_parallel::<f64, i32>(mean, sd, n, lo, hi, 0.05, 0.05, 1, None, None, None)
-                .unwrap();
+        let results = closure_parallel::<f64, i32>(
+            Summary {
+                mean,
+                sd,
+                n,
+                scale_min: lo,
+                scale_max: hi,
+                rounding_error_mean: 0.05,
+                rounding_error_sd: 0.05,
+            },
+            None,
+            None,
+            None,
+        )
+        .unwrap();
         assert_eq!(
-            closure_count(mean, sd, n, lo, hi, 0.05, 0.05).unwrap(),
+            closure_count(Summary {
+                mean,
+                sd,
+                n,
+                scale_min: lo,
+                scale_max: hi,
+                rounding_error_mean: 0.05,
+                rounding_error_sd: 0.05
+            })
+            .unwrap(),
             results.results.len() as u64,
             "mean={mean} sd={sd} n={n} scale=[{lo},{hi}]"
         );
@@ -110,14 +181,15 @@ fn streaming_statistics_describe_the_samples_written() {
     // sample a branch produced into the statistics before truncating what was
     // written.
     let result = closure_parallel_streaming::<f64, i32>(
-        3.0,
-        1.0,
-        40,
-        1,
-        5,
-        0.05,
-        0.05,
-        1,
+        Summary {
+            mean: 3.0,
+            sd: 1.0,
+            n: 40,
+            scale_min: 1,
+            scale_max: 5,
+            rounding_error_mean: 0.05,
+            rounding_error_sd: 0.05,
+        },
         StreamingConfig::new(base.clone(), 50, false),
         Some(150),
         None,
@@ -142,14 +214,15 @@ fn an_empty_streaming_run_still_writes_its_statistics() {
     // Impossible SD: no sample exists. The parallel path used to return early
     // without writing the statistics files that the sequential path writes.
     let result = closure_parallel_streaming::<f64, i32>(
-        3.0,
-        5.0,
-        40,
-        1,
-        5,
-        0.05,
-        0.05,
-        1,
+        Summary {
+            mean: 3.0,
+            sd: 5.0,
+            n: 40,
+            scale_min: 1,
+            scale_max: 5,
+            rounding_error_mean: 0.05,
+            rounding_error_sd: 0.05,
+        },
         StreamingConfig::new(base.clone(), 50, false),
         None,
         None,
@@ -175,8 +248,21 @@ fn a_complete_search_that_finds_nothing_is_exhaustive() {
     // Mean 1.5 with n = 3 needs a sum of 4.5: no sample exists. The empty
     // result used to say `exhaustive = false` and list every cutoff as one
     // observation, as if n were 0.
-    let results =
-        closure_parallel::<f64, i32>(1.5, 0.5, 3, 1, 3, 0.0, 0.0, 1, None, None, None).unwrap();
+    let results = closure_parallel::<f64, i32>(
+        Summary {
+            mean: 1.5,
+            sd: 0.5,
+            n: 3,
+            scale_min: 1,
+            scale_max: 3,
+            rounding_error_mean: 0.0,
+            rounding_error_sd: 0.0,
+        },
+        None,
+        None,
+        None,
+    )
+    .unwrap();
     assert_eq!(results.results.len(), 0);
     let shapes = &results.modality_shapes;
     assert!(shapes.exhaustive);
@@ -186,8 +272,21 @@ fn a_complete_search_that_finds_nothing_is_exhaustive() {
         "no samples, no shape inference"
     );
 
-    let results =
-        closure_parallel::<f64, i32>(3.0, 5.0, 100, 1, 5, 0.05, 0.05, 1, None, None, None).unwrap();
+    let results = closure_parallel::<f64, i32>(
+        Summary {
+            mean: 3.0,
+            sd: 5.0,
+            n: 100,
+            scale_min: 1,
+            scale_max: 5,
+            rounding_error_mean: 0.05,
+            rounding_error_sd: 0.05,
+        },
+        None,
+        None,
+        None,
+    )
+    .unwrap();
     let rungs: Vec<u32> = results
         .modality_shapes
         .ladder
@@ -199,28 +298,98 @@ fn a_complete_search_that_finds_nothing_is_exhaustive() {
 
 #[test]
 fn invalid_parameters_are_errors_not_panics() {
-    assert!(
-        closure_parallel::<f64, i32>(3.0, 1.0, 1, 1, 5, 0.0, 0.0, 1, None, None, None).is_err()
-    );
-    assert!(
-        closure_parallel::<f64, i32>(3.0, 1.0, 0, 1, 5, 0.0, 0.0, 1, None, None, None).is_err()
-    );
-    assert!(
-        closure_parallel::<f64, i32>(3.0, 1.0, 10, 5, 1, 0.0, 0.0, 1, None, None, None).is_err()
-    );
-    assert!(
-        closure_parallel::<f64, i32>(3.0, -1.0, 10, 1, 5, 0.0, 0.0, 1, None, None, None).is_err()
-    );
+    assert!(closure_parallel::<f64, i32>(
+        Summary {
+            mean: 3.0,
+            sd: 1.0,
+            n: 1,
+            scale_min: 1,
+            scale_max: 5,
+            rounding_error_mean: 0.0,
+            rounding_error_sd: 0.0
+        },
+        None,
+        None,
+        None
+    )
+    .is_err());
+    assert!(closure_parallel::<f64, i32>(
+        Summary {
+            mean: 3.0,
+            sd: 1.0,
+            n: 0,
+            scale_min: 1,
+            scale_max: 5,
+            rounding_error_mean: 0.0,
+            rounding_error_sd: 0.0
+        },
+        None,
+        None,
+        None
+    )
+    .is_err());
+    assert!(closure_parallel::<f64, i32>(
+        Summary {
+            mean: 3.0,
+            sd: 1.0,
+            n: 10,
+            scale_min: 5,
+            scale_max: 1,
+            rounding_error_mean: 0.0,
+            rounding_error_sd: 0.0
+        },
+        None,
+        None,
+        None
+    )
+    .is_err());
+    assert!(closure_parallel::<f64, i32>(
+        Summary {
+            mean: 3.0,
+            sd: -1.0,
+            n: 10,
+            scale_min: 1,
+            scale_max: 5,
+            rounding_error_mean: 0.0,
+            rounding_error_sd: 0.0
+        },
+        None,
+        None,
+        None
+    )
+    .is_err());
     // A scale outside the output grid's range: this used to finish the search
     // and then panic converting the bounds to i32.
     let far = 3_000_000_000i64;
-    assert!(
-        closure_parallel::<f64, i64>(3e9, 1.0, 5, far, far + 4, 0.0, 0.0, 1, None, None, None)
-            .is_err()
-    );
+    assert!(closure_parallel::<f64, i64>(
+        Summary {
+            mean: 3e9,
+            sd: 1.0,
+            n: 5,
+            scale_min: far,
+            scale_max: far + 4,
+            rounding_error_mean: 0.0,
+            rounding_error_sd: 0.0
+        },
+        None,
+        None,
+        None
+    )
+    .is_err());
     // Within the grid's range, but n·Σx² would overflow i64.
     assert!(closure_parallel::<f64, i64>(
-        2e7, 1.0, 1000, 20_000_000, 20_000_004, 0.0, 0.0, 1, None, None, None
+        Summary {
+            mean: 2e7,
+            sd: 1.0,
+            n: 1000,
+            scale_min: 20_000_000,
+            scale_max: 20_000_004,
+            rounding_error_mean: 0.0,
+            rounding_error_sd: 0.0
+        },
+        None,
+        None,
+        None
     )
     .is_err());
 }
@@ -232,14 +401,15 @@ fn a_cutoff_given_as_a_percentage_is_an_error() {
     use closure_core::ProminenceThresholds;
     let run = |primary: f64, band: Vec<f64>| {
         closure_parallel::<f64, i32>(
-            3.0,
-            1.13,
-            100,
-            1,
-            5,
-            0.005,
-            0.005,
-            1,
+            Summary {
+                mean: 3.0,
+                sd: 1.13,
+                n: 100,
+                scale_min: 1,
+                scale_max: 5,
+                rounding_error_mean: 0.005,
+                rounding_error_sd: 0.005,
+            },
             None,
             None,
             Some(ProminenceThresholds { primary, band }),
@@ -268,11 +438,33 @@ fn a_deep_search_does_not_overflow_the_stack() {
     // overflowed the thread's stack and aborted the whole process, which
     // nothing can catch. Deep branches now run on an explicit stack.
     let n = 20_000;
-    let results =
-        closure_parallel::<f64, i32>(0.5, 0.5, n, 0, 1, 0.005, 0.005, 1, None, None, None).unwrap();
+    let results = closure_parallel::<f64, i32>(
+        Summary {
+            mean: 0.5,
+            sd: 0.5,
+            n,
+            scale_min: 0,
+            scale_max: 1,
+            rounding_error_mean: 0.005,
+            rounding_error_sd: 0.005,
+        },
+        None,
+        None,
+        None,
+    )
+    .unwrap();
     assert_eq!(
         results.results.len() as u64,
-        closure_count(0.5, 0.5, n, 0, 1, 0.005, 0.005).unwrap()
+        closure_count(Summary {
+            mean: 0.5,
+            sd: 0.5,
+            n,
+            scale_min: 0,
+            scale_max: 1,
+            rounding_error_mean: 0.005,
+            rounding_error_sd: 0.005
+        })
+        .unwrap()
     );
     assert_eq!(results.results.len(), 201);
 }
@@ -281,21 +473,35 @@ fn a_deep_search_does_not_overflow_the_stack() {
 fn a_huge_stop_after_means_no_limit() {
     // `limit * k` wrapped: 2^62 times 4 values is 0 in release builds, so the
     // result was truncated to nothing; debug builds panicked.
-    let all = closure_parallel::<f64, i32>(2.5, 1.0, 10, 1, 4, 0.05, 0.05, 1, None, None, None)
-        .unwrap()
-        .results
-        .len();
+    let all = closure_parallel::<f64, i32>(
+        Summary {
+            mean: 2.5,
+            sd: 1.0,
+            n: 10,
+            scale_min: 1,
+            scale_max: 4,
+            rounding_error_mean: 0.05,
+            rounding_error_sd: 0.05,
+        },
+        None,
+        None,
+        None,
+    )
+    .unwrap()
+    .results
+    .len();
     assert!(all > 0);
     for limit in [1usize << 62, usize::MAX] {
         let results = closure_parallel::<f64, i32>(
-            2.5,
-            1.0,
-            10,
-            1,
-            4,
-            0.05,
-            0.05,
-            1,
+            Summary {
+                mean: 2.5,
+                sd: 1.0,
+                n: 10,
+                scale_min: 1,
+                scale_max: 4,
+                rounding_error_mean: 0.05,
+                rounding_error_sd: 0.05,
+            },
             None,
             Some(limit),
             None,
@@ -311,22 +517,46 @@ fn f32_inputs_find_samples_exactly_on_a_bound() {
     // n = 16, mean 3.13 ± 0.005: the lowest admissible mean is 3.125, a sum
     // of exactly 50, and every sample here has it. In f32, 3.13 - 0.005 is a
     // little above 3.125, which put the bound past 50 and lost all of them.
-    let f64_count = closure_count(3.13, 1.0, 16, 1, 5, 0.005, 5.0).unwrap();
+    let f64_count = closure_count(Summary {
+        mean: 3.13,
+        sd: 1.0,
+        n: 16,
+        scale_min: 1,
+        scale_max: 5,
+        rounding_error_mean: 0.005,
+        rounding_error_sd: 5.0,
+    })
+    .unwrap();
     assert_eq!(f64_count, 174);
-    let found = closure_parallel::<f32, i32>(3.13, 1.0, 16, 1, 5, 0.005, 5.0, 1, None, None, None)
-        .unwrap()
-        .results
-        .len();
+    let found = closure_parallel::<f32, i32>(
+        Summary {
+            mean: 3.13,
+            sd: 1.0,
+            n: 16,
+            scale_min: 1,
+            scale_max: 5,
+            rounding_error_mean: 0.005,
+            rounding_error_sd: 5.0,
+        },
+        None,
+        None,
+        None,
+    )
+    .unwrap()
+    .results
+    .len();
     assert_eq!(found as u64, f64_count);
 
     let sprite = closure_core::sprite_parallel::<f32, i32>(
-        3.13,
-        1.0,
-        16,
-        1,
-        5,
-        0.005,
-        5.0,
+        Summary {
+            mean: 3.13,
+            sd: 1.0,
+            n: 16,
+            scale_min: 1,
+            scale_max: 5,
+            rounding_error_mean: 0.005,
+            rounding_error_sd: 5.0,
+        },
         1,
         None,
         closure_core::RestrictionsOption::Null,
@@ -347,24 +577,66 @@ fn a_wide_scale_is_searched_without_listing_millions_of_seeds() {
     // Seeding three values deep listed 36 million seeds on 0..=600 before
     // searching: 11 s and 1.7 GB for one sample. It now takes milliseconds.
     let start = std::time::Instant::now();
-    let results =
-        closure_parallel::<f64, i32>(50.0, 10.0, 3, 0, 1000, 0.005, 0.005, 1, None, None, None)
-            .unwrap();
+    let results = closure_parallel::<f64, i32>(
+        Summary {
+            mean: 50.0,
+            sd: 10.0,
+            n: 3,
+            scale_min: 0,
+            scale_max: 1000,
+            rounding_error_mean: 0.005,
+            rounding_error_sd: 0.005,
+        },
+        None,
+        None,
+        None,
+    )
+    .unwrap();
     assert_eq!(
         results.results.len() as u64,
-        closure_count(50.0, 10.0, 3, 0, 1000, 0.005, 0.005).unwrap()
+        closure_count(Summary {
+            mean: 50.0,
+            sd: 10.0,
+            n: 3,
+            scale_min: 0,
+            scale_max: 1000,
+            rounding_error_mean: 0.005,
+            rounding_error_sd: 0.005
+        })
+        .unwrap()
     );
     assert!(start.elapsed().as_secs() < 5, "took {:?}", start.elapsed());
 
     // Past 100,000 values a listed sample would take more than 400 KB; the
     // counter lists nothing and still answers.
-    let wide =
-        closure_parallel::<f64, i32>(50.0, 10.0, 3, 0, 100_000, 0.005, 0.005, 1, None, None, None);
+    let wide = closure_parallel::<f64, i32>(
+        Summary {
+            mean: 50.0,
+            sd: 10.0,
+            n: 3,
+            scale_min: 0,
+            scale_max: 100_000,
+            rounding_error_mean: 0.005,
+            rounding_error_sd: 0.005,
+        },
+        None,
+        None,
+        None,
+    );
     assert!(matches!(
         wide,
         Err(closure_core::ParameterError::InputValidation(_))
     ));
-    assert!(closure_count(50.0, 10.0, 3, 0, 100_000, 0.005, 0.005).is_ok());
+    assert!(closure_count(Summary {
+        mean: 50.0,
+        sd: 10.0,
+        n: 3,
+        scale_min: 0,
+        scale_max: 100_000,
+        rounding_error_mean: 0.005,
+        rounding_error_sd: 0.005
+    })
+    .is_ok());
 }
 
 #[test]
@@ -373,7 +645,21 @@ fn an_sd_beyond_the_single_peak_ceiling_is_flagged() {
     // which at n = 100 is a sample SD of 1.5076. SD 1.52 ± 0.005 is beyond
     // it even at its lowest; SD 1.51 ± 0.005 is not.
     let closure = |sd: f64| {
-        closure_parallel::<f64, i32>(2.5, sd, 100, 1, 5, 0.005, 0.005, 1, None, None, None).unwrap()
+        closure_parallel::<f64, i32>(
+            Summary {
+                mean: 2.5,
+                sd,
+                n: 100,
+                scale_min: 1,
+                scale_max: 5,
+                rounding_error_mean: 0.005,
+                rounding_error_sd: 0.005,
+            },
+            None,
+            None,
+            None,
+        )
+        .unwrap()
     };
     let beyond = closure(1.52);
     assert!(beyond.metrics_horns.beyond_single_peak);
@@ -391,7 +677,21 @@ fn an_sd_beyond_the_single_peak_ceiling_is_flagged() {
     // SD 1.44 is flagged although its horns index is below the mean-free
     // ceiling, and every sample CLOSURE finds has a dip.
     let middle = |sd: f64| {
-        closure_parallel::<f64, i32>(3.0, sd, 50, 1, 5, 0.005, 0.005, 1, None, None, None).unwrap()
+        closure_parallel::<f64, i32>(
+            Summary {
+                mean: 3.0,
+                sd,
+                n: 50,
+                scale_min: 1,
+                scale_max: 5,
+                rounding_error_mean: 0.005,
+                rounding_error_sd: 0.005,
+            },
+            None,
+            None,
+            None,
+        )
+        .unwrap()
     };
     let uniform = middle(1.43);
     assert!(!uniform.metrics_horns.beyond_single_peak);
@@ -408,13 +708,15 @@ fn an_sd_beyond_the_single_peak_ceiling_is_flagged() {
     // SPRITE draws at random and never rules a shape out by itself, but the
     // flag follows from the SD alone.
     let sprite = closure_core::sprite_parallel::<f64, i32>(
-        2.5,
-        1.52,
-        100,
-        1,
-        5,
-        0.005,
-        0.005,
+        Summary {
+            mean: 2.5,
+            sd: 1.52,
+            n: 100,
+            scale_min: 1,
+            scale_max: 5,
+            rounding_error_mean: 0.005,
+            rounding_error_sd: 0.005,
+        },
         1,
         None,
         closure_core::RestrictionsOption::Null,
@@ -433,8 +735,21 @@ fn a_small_sample_beyond_its_own_single_peak_maximum_is_flagged() {
     // neighbouring values). Mean 4.00 and SD 1.73 need variance 2.4, e.g.
     // 1, 4, 5, 5, 5, which has a gap. B_μ allows variance 4 at mean 4, so
     // only the bound at this n catches it.
-    let small = closure_parallel::<f64, i32>(4.0, 1.73, 5, 1, 7, 0.005, 0.005, 1, None, None, None)
-        .unwrap();
+    let small = closure_parallel::<f64, i32>(
+        Summary {
+            mean: 4.0,
+            sd: 1.73,
+            n: 5,
+            scale_min: 1,
+            scale_max: 7,
+            rounding_error_mean: 0.005,
+            rounding_error_sd: 0.005,
+        },
+        None,
+        None,
+        None,
+    )
+    .unwrap();
     assert!(!small.results.is_empty());
     assert!(small.metrics_horns.beyond_single_peak);
     assert!(
@@ -442,8 +757,21 @@ fn a_small_sample_beyond_its_own_single_peak_maximum_is_flagged() {
         "every sample has a dip"
     );
     // SD 1.58 is (2, 3, 4, 5, 6), which is single-peaked: not flagged.
-    let flat = closure_parallel::<f64, i32>(4.0, 1.58, 5, 1, 7, 0.005, 0.005, 1, None, None, None)
-        .unwrap();
+    let flat = closure_parallel::<f64, i32>(
+        Summary {
+            mean: 4.0,
+            sd: 1.58,
+            n: 5,
+            scale_min: 1,
+            scale_max: 7,
+            rounding_error_mean: 0.005,
+            rounding_error_sd: 0.005,
+        },
+        None,
+        None,
+        None,
+    )
+    .unwrap();
     assert!(!flat.metrics_horns.beyond_single_peak);
     assert_eq!(flat.modality_shapes.deficit_min, 0);
 }
@@ -461,10 +789,30 @@ fn the_counter_rejects_what_the_search_rejects() {
         (3.0, f64::INFINITY, 0.05, 0.05),
     ] {
         assert!(closure_parallel::<f64, i32>(
-            mean, sd, 10, 1, 5, re_mean, re_sd, 1, None, None, None
+            Summary {
+                mean,
+                sd,
+                n: 10,
+                scale_min: 1,
+                scale_max: 5,
+                rounding_error_mean: re_mean,
+                rounding_error_sd: re_sd
+            },
+            None,
+            None,
+            None
         )
         .is_err());
-        assert!(closure_count(mean, sd, 10, 1, 5, re_mean, re_sd).is_err());
+        assert!(closure_count(Summary {
+            mean,
+            sd,
+            n: 10,
+            scale_min: 1,
+            scale_max: 5,
+            rounding_error_mean: re_mean,
+            rounding_error_sd: re_sd
+        })
+        .is_err());
     }
 }
 
@@ -490,13 +838,34 @@ fn a_sample_is_found_from_its_own_exact_statistics() {
         let mean = sum as f64 / n_f;
         let sd = ((n as i64 * ssq - sum * sum) as f64 / (n_f * (n_f - 1.0))).sqrt();
 
-        let results =
-            closure_parallel::<f64, i32>(mean, sd, n, lo, hi, 0.0, 0.0, 1, None, None, None)
-                .unwrap();
+        let results = closure_parallel::<f64, i32>(
+            Summary {
+                mean,
+                sd,
+                n,
+                scale_min: lo,
+                scale_max: hi,
+                rounding_error_mean: 0.0,
+                rounding_error_sd: 0.0,
+            },
+            None,
+            None,
+            None,
+        )
+        .unwrap();
         let found = (0..results.results.len()).any(|i| results.results.sample(i) == sample);
         assert!(found, "{sample:?} not found from mean={mean} sd={sd}");
         assert_eq!(
-            closure_count(mean, sd, n, lo, hi, 0.0, 0.0).unwrap(),
+            closure_count(Summary {
+                mean,
+                sd,
+                n,
+                scale_min: lo,
+                scale_max: hi,
+                rounding_error_mean: 0.0,
+                rounding_error_sd: 0.0
+            })
+            .unwrap(),
             results.results.len() as u64
         );
     }
@@ -511,13 +880,15 @@ fn sprite_takes_its_tolerances_literally() {
     // now the inclusive half-widths CLOSURE uses. At n = 100, mean 2.2 ± 0.01
     // admits the totals 219, 220 and 221, but ± 0.005 only 220.
     let results = sprite_parallel::<f64, i32>(
-        2.2,
-        1.3,
-        100,
-        1,
-        5,
-        0.01,
-        0.02,
+        Summary {
+            mean: 2.2,
+            sd: 1.3,
+            n: 100,
+            scale_min: 1,
+            scale_max: 5,
+            rounding_error_mean: 0.01,
+            rounding_error_sd: 0.02,
+        },
         1,
         None,
         RestrictionsOption::RangeObserved,
@@ -571,13 +942,15 @@ fn multi_item_sprite_samples_match_on_the_real_grid() {
     // appeared at all.
     for (items, re) in [(2, 0.5), (3, 0.05), (4, 0.05)] {
         let results = sprite_parallel::<f64, i32>(
-            2.2,
-            1.3,
-            20,
-            1,
-            5,
-            re,
-            re,
+            Summary {
+                mean: 2.2,
+                sd: 1.3,
+                n: 20,
+                scale_min: 1,
+                scale_max: 5,
+                rounding_error_mean: re,
+                rounding_error_sd: re,
+            },
             items,
             None,
             RestrictionsOption::RangeObserved,
@@ -610,13 +983,15 @@ fn multi_item_sprite_samples_match_on_the_real_grid() {
 
     // An exact restriction on 1 1/3 is keyed as 133 hundredths.
     let restricted = sprite_parallel::<f64, i32>(
-        2.2,
-        1.3,
-        20,
-        1,
-        5,
-        0.05,
-        0.05,
+        Summary {
+            mean: 2.2,
+            sd: 1.3,
+            n: 20,
+            scale_min: 1,
+            scale_max: 5,
+            rounding_error_mean: 0.05,
+            rounding_error_sd: 0.05,
+        },
         3,
         Some([(133, 2)].into_iter().collect()),
         RestrictionsOption::RangeObserved,
@@ -639,13 +1014,15 @@ fn sprite_reaches_every_total_the_mean_tolerance_allows() {
     // to aim at exactly 300, and no step of the search changes the total, so
     // all 170-odd samples SPRITE found had the same sum.
     let results = sprite_parallel::<f64, i32>(
-        3.0,
-        1.0,
-        100,
-        1,
-        5,
-        0.05,
-        0.05,
+        Summary {
+            mean: 3.0,
+            sd: 1.0,
+            n: 100,
+            scale_min: 1,
+            scale_max: 5,
+            rounding_error_mean: 0.05,
+            rounding_error_sd: 0.05,
+        },
         1,
         None,
         RestrictionsOption::RangeObserved,
@@ -674,13 +1051,15 @@ fn sprite_with_every_response_fixed_does_not_panic() {
     // adjustment into `random_range(0..0)`.
     let run = |mean: f64| {
         sprite_parallel::<f64, i32>(
-            mean,
-            2.83,
-            2,
-            1,
-            5,
-            0.05,
-            0.05,
+            Summary {
+                mean,
+                sd: 2.83,
+                n: 2,
+                scale_min: 1,
+                scale_max: 5,
+                rounding_error_mean: 0.05,
+                rounding_error_sd: 0.05,
+            },
             1,
             None,
             RestrictionsOption::RangeObserved,
@@ -710,14 +1089,15 @@ fn streaming_writes_into_the_named_directory_and_creates_it() {
         let closure_dir = root.join(format!("closure{i}/nested"));
         let path = format!("{}{suffix}", closure_dir.display());
         let result = closure_parallel_streaming::<f64, i32>(
-            3.0,
-            1.0,
-            20,
-            1,
-            5,
-            0.05,
-            0.05,
-            1,
+            Summary {
+                mean: 3.0,
+                sd: 1.0,
+                n: 20,
+                scale_min: 1,
+                scale_max: 5,
+                rounding_error_mean: 0.05,
+                rounding_error_sd: 0.05,
+            },
             StreamingConfig::new(path, 100, false),
             None,
             None,
@@ -733,13 +1113,15 @@ fn streaming_writes_into_the_named_directory_and_creates_it() {
         let sprite_dir = root.join(format!("sprite{i}/nested"));
         let path = format!("{}{suffix}", sprite_dir.display());
         sprite_parallel_streaming::<f64, i32>(
-            2.2,
-            1.3,
-            20,
-            1,
-            5,
-            0.05,
-            0.05,
+            Summary {
+                mean: 2.2,
+                sd: 1.3,
+                n: 20,
+                scale_min: 1,
+                scale_max: 5,
+                rounding_error_mean: 0.05,
+                rounding_error_sd: 0.05,
+            },
             1,
             None,
             RestrictionsOption::RangeObserved,
@@ -769,14 +1151,15 @@ fn a_failed_write_is_an_error_not_an_empty_result() {
     let path = dir.display().to_string();
 
     let streamed = closure_parallel_streaming::<f64, i32>(
-        3.0,
-        1.0,
-        20,
-        1,
-        5,
-        0.05,
-        0.05,
-        1,
+        Summary {
+            mean: 3.0,
+            sd: 1.0,
+            n: 20,
+            scale_min: 1,
+            scale_max: 5,
+            rounding_error_mean: 0.05,
+            rounding_error_sd: 0.05,
+        },
         StreamingConfig::new(path.clone(), 100, false),
         None,
         None,
@@ -784,14 +1167,15 @@ fn a_failed_write_is_an_error_not_an_empty_result() {
     assert!(matches!(streamed, Err(ParameterError::Output(_))));
 
     let limited = closure_parallel_streaming::<f64, i32>(
-        3.0,
-        1.0,
-        20,
-        1,
-        5,
-        0.05,
-        0.05,
-        1,
+        Summary {
+            mean: 3.0,
+            sd: 1.0,
+            n: 20,
+            scale_min: 1,
+            scale_max: 5,
+            rounding_error_mean: 0.05,
+            rounding_error_sd: 0.05,
+        },
         StreamingConfig::new(path.clone(), 100, false),
         Some(5),
         None,
@@ -799,13 +1183,15 @@ fn a_failed_write_is_an_error_not_an_empty_result() {
     assert!(matches!(limited, Err(ParameterError::Output(_))));
 
     let sprite = sprite_parallel_streaming::<f64, i32>(
-        2.2,
-        1.3,
-        20,
-        1,
-        5,
-        0.05,
-        0.05,
+        Summary {
+            mean: 2.2,
+            sd: 1.3,
+            n: 20,
+            scale_min: 1,
+            scale_max: 5,
+            rounding_error_mean: 0.05,
+            rounding_error_sd: 0.05,
+        },
         1,
         None,
         RestrictionsOption::RangeObserved,
@@ -816,14 +1202,15 @@ fn a_failed_write_is_an_error_not_an_empty_result() {
     assert!(matches!(sprite, Err(ParameterError::Output(_))));
 
     let in_memory = closure_parallel::<f64, i32>(
-        3.0,
-        1.0,
-        20,
-        1,
-        5,
-        0.05,
-        0.05,
-        1,
+        Summary {
+            mean: 3.0,
+            sd: 1.0,
+            n: 20,
+            scale_min: 1,
+            scale_max: 5,
+            rounding_error_mean: 0.05,
+            rounding_error_sd: 0.05,
+        },
         Some(ParquetConfig::new(path, 100)),
         None,
         None,
@@ -844,13 +1231,15 @@ fn sprite_streaming_honours_stop_after() {
     for _ in 0..5 {
         let _ = std::fs::remove_dir_all(&dir);
         let result = sprite_parallel_streaming::<f64, i32>(
-            2.2,
-            1.3,
-            20,
-            1,
-            5,
-            0.05,
-            0.05,
+            Summary {
+                mean: 2.2,
+                sd: 1.3,
+                n: 20,
+                scale_min: 1,
+                scale_max: 5,
+                rounding_error_mean: 0.05,
+                rounding_error_sd: 0.05,
+            },
             1,
             None,
             RestrictionsOption::RangeObserved,
@@ -878,13 +1267,15 @@ fn sprite_without_a_limit_does_not_overflow() {
     // only catches it in debug; `attempt_cap`'s unit test pins the limit
     // itself. Here a small space ends the search on its duplicate-rate rule.
     let results = sprite_parallel::<f64, i32>(
-        2.0,
-        0.9,
-        6,
-        1,
-        3,
-        0.05,
-        0.05,
+        Summary {
+            mean: 2.0,
+            sd: 0.9,
+            n: 6,
+            scale_min: 1,
+            scale_max: 3,
+            rounding_error_mean: 0.05,
+            rounding_error_sd: 0.05,
+        },
         1,
         None,
         RestrictionsOption::Null,
@@ -907,13 +1298,15 @@ fn sprite_rejects_a_scale_its_integer_type_cannot_hold() {
     // grid silently.
     let run = |scale_max: i16, items: u32| {
         sprite_parallel::<f64, i16>(
-            25.0,
-            10.0,
-            20,
-            1,
-            scale_max,
-            0.05,
-            0.05,
+            Summary {
+                mean: 25.0,
+                sd: 10.0,
+                n: 20,
+                scale_min: 1,
+                scale_max,
+                rounding_error_mean: 0.05,
+                rounding_error_sd: 0.05,
+            },
             items,
             None,
             RestrictionsOption::RangeObserved,
@@ -945,20 +1338,22 @@ fn a_sprite_keeps_its_restrictions_across_runs() {
     // ones to `Default`, so a second run on the same `Sprite` quietly ran
     // unrestricted.
     let mut sprite = Sprite {
+        items: 1,
         restrictions_exact: Some([(300, 4)].into_iter().collect()),
         restrictions_minimum: RestrictionsOption::Null,
     };
     for _ in 0..2 {
         let results = <Sprite as Technique<f64, i32>>::run(
             &mut sprite,
-            2.2,
-            1.3,
-            20,
-            1,
-            5,
-            0.05,
-            0.05,
-            1,
+            Summary {
+                mean: 2.2,
+                sd: 1.3,
+                n: 20,
+                scale_min: 1,
+                scale_max: 5,
+                rounding_error_mean: 0.05,
+                rounding_error_sd: 0.05,
+            },
             None,
             Some(20),
             None,
@@ -978,13 +1373,15 @@ fn from_range_takes_scale_values() {
     // `from_range(1, 5)` used to store keys 1 and 5, which as hundredths are
     // 0.01 and 0.05, and SPRITE rejected them as invalid.
     let results = sprite_parallel::<f64, i32>(
-        2.2,
-        1.3,
-        20,
-        1,
-        5,
-        0.05,
-        0.05,
+        Summary {
+            mean: 2.2,
+            sd: 1.3,
+            n: 20,
+            scale_min: 1,
+            scale_max: 5,
+            rounding_error_mean: 0.05,
+            rounding_error_sd: 0.05,
+        },
         1,
         None,
         RestrictionsOption::new(RestrictionsMinimum::from_range(1, 5)),
@@ -1008,13 +1405,15 @@ fn sprite_fills_the_value_below_an_exactly_restricted_one() {
     // 3, the swap back. The 1s the start phase never placed stayed out of
     // reach. CLOSURE and rsprite2 both find this sample.
     let results = sprite_parallel::<f64, i32>(
-        3.25,
-        1.83,
-        8,
-        1,
-        6,
-        0.005,
-        0.005,
+        Summary {
+            mean: 3.25,
+            sd: 1.83,
+            n: 8,
+            scale_min: 1,
+            scale_max: 6,
+            rounding_error_mean: 0.005,
+            rounding_error_sd: 0.005,
+        },
         1,
         Some([(200, 1)].into_iter().collect()),
         RestrictionsOption::Null,
@@ -1036,13 +1435,15 @@ fn sprite_finds_a_sample_whose_every_value_is_fixed() {
     // With no value left free, the mean adjustment failed before checking
     // whether the fixed responses already hit the mean.
     let results = sprite_parallel::<f64, i32>(
-        1.5,
-        std::f64::consts::FRAC_1_SQRT_2,
-        2,
-        1,
-        2,
-        0.005,
-        0.005,
+        Summary {
+            mean: 1.5,
+            sd: std::f64::consts::FRAC_1_SQRT_2,
+            n: 2,
+            scale_min: 1,
+            scale_max: 2,
+            rounding_error_mean: 0.005,
+            rounding_error_sd: 0.005,
+        },
         1,
         Some([(100, 1), (200, 1)].into_iter().collect()),
         RestrictionsOption::Null,
@@ -1064,13 +1465,15 @@ fn sprite_gives_up_quickly_on_an_impossible_sd() {
     // seconds without `stop_after`.
     let start = std::time::Instant::now();
     let results = sprite_parallel::<f64, i32>(
-        3.0,
-        3.5,
-        20,
-        1,
-        5,
-        0.05,
-        0.05,
+        Summary {
+            mean: 3.0,
+            sd: 3.5,
+            n: 20,
+            scale_min: 1,
+            scale_max: 5,
+            rounding_error_mean: 0.05,
+            rounding_error_sd: 0.05,
+        },
         1,
         None,
         RestrictionsOption::Null,
@@ -1090,28 +1493,52 @@ fn degenerate_grids_are_input_errors() {
     // A one-value scale made every CLOSURE sample `Flat`, so an exhaustive
     // run "proved" the data was not unimodal. SPRITE already rejected it.
     assert!(matches!(
-        closure_parallel::<f64, i32>(3.0, 0.0, 5, 3, 3, 0.05, 0.05, 1, None, None, None),
+        closure_parallel::<f64, i32>(
+            Summary {
+                mean: 3.0,
+                sd: 0.0,
+                n: 5,
+                scale_min: 3,
+                scale_max: 3,
+                rounding_error_mean: 0.05,
+                rounding_error_sd: 0.05
+            },
+            None,
+            None,
+            None
+        ),
         Err(ParameterError::InputValidation(_))
     ));
-    assert!(closure_count(3.0, 0.0, 5, 3, 3, 0.05, 0.05).is_err());
+    assert!(closure_count(Summary {
+        mean: 3.0,
+        sd: 0.0,
+        n: 5,
+        scale_min: 3,
+        scale_max: 3,
+        rounding_error_mean: 0.05,
+        rounding_error_sd: 0.05
+    })
+    .is_err());
 
     // Past 100 items, neighbouring grid values share a key in hundredths:
     // duplicate column names, and samples that did not round-trip.
     assert!(matches!(
         sprite_parallel::<f64, i32>(
-            1.5,
-            0.3,
-            10,
-            1,
-            2,
-            0.05,
-            0.05,
+            Summary {
+                mean: 1.5,
+                sd: 0.3,
+                n: 10,
+                scale_min: 1,
+                scale_max: 2,
+                rounding_error_mean: 0.05,
+                rounding_error_sd: 0.05
+            },
             200,
             None,
             RestrictionsOption::Null,
             None,
             Some(3),
-            None,
+            None
         ),
         Err(ParameterError::InputValidation(_))
     ));
@@ -1126,13 +1553,15 @@ fn sprite_gives_up_quickly_on_an_sd_too_narrow_for_the_mean() {
     // first, about 16 seconds without `stop_after`.
     let start = std::time::Instant::now();
     let results = sprite_parallel::<f64, i32>(
-        3.5,
-        0.1,
-        20,
-        1,
-        5,
-        0.005,
-        0.005,
+        Summary {
+            mean: 3.5,
+            sd: 0.1,
+            n: 20,
+            scale_min: 1,
+            scale_max: 5,
+            rounding_error_mean: 0.005,
+            rounding_error_sd: 0.005,
+        },
         1,
         None,
         RestrictionsOption::Null,
@@ -1194,13 +1623,15 @@ fn sprite_reaches_samples_beyond_a_restriction_gap() {
     ];
     for c in cases {
         let results = sprite_parallel::<f64, i32>(
-            c.mean,
-            c.sd,
-            c.n,
-            1,
-            c.scale_max,
-            0.005,
-            0.005,
+            Summary {
+                mean: c.mean,
+                sd: c.sd,
+                n: c.n,
+                scale_min: 1,
+                scale_max: c.scale_max,
+                rounding_error_mean: 0.005,
+                rounding_error_sd: 0.005,
+            },
             c.items,
             Some(c.exact.into_iter().collect()),
             RestrictionsOption::Null,
@@ -1225,13 +1656,15 @@ fn sprite_keeps_drawing_long_enough_to_find_rare_samples() {
     // missed one of them.
     for stop_after in [None, Some(15)] {
         let results = sprite_parallel::<f64, i32>(
-            3.0,
-            1.5,
-            9,
-            1,
-            5,
-            0.005,
-            0.005,
+            Summary {
+                mean: 3.0,
+                sd: 1.5,
+                n: 9,
+                scale_min: 1,
+                scale_max: 5,
+                rounding_error_mean: 0.005,
+                rounding_error_sd: 0.005,
+            },
             1,
             None,
             RestrictionsOption::Null,
@@ -1242,7 +1675,16 @@ fn sprite_keeps_drawing_long_enough_to_find_rare_samples() {
         .unwrap();
         assert_eq!(
             results.results.len() as u64,
-            closure_count(3.0, 1.5, 9, 1, 5, 0.005, 0.005).unwrap(),
+            closure_count(Summary {
+                mean: 3.0,
+                sd: 1.5,
+                n: 9,
+                scale_min: 1,
+                scale_max: 5,
+                rounding_error_mean: 0.005,
+                rounding_error_sd: 0.005
+            })
+            .unwrap(),
             "stop_after {stop_after:?}"
         );
     }
@@ -1257,14 +1699,34 @@ fn the_counter_agrees_with_the_search_far_from_zero() {
     let mean = ((n - 1) * low + low + 1) as f64 / n as f64;
     let sd = (1.0 / n as f64).sqrt();
     let found = closure_parallel::<f64, i32>(
-        mean, sd, 141, 21_000_000, 21_000_001, 0.0, 0.0, 1, None, None, None,
+        Summary {
+            mean,
+            sd,
+            n: 141,
+            scale_min: 21_000_000,
+            scale_max: 21_000_001,
+            rounding_error_mean: 0.0,
+            rounding_error_sd: 0.0,
+        },
+        None,
+        None,
+        None,
     )
     .unwrap()
     .results
     .len();
     assert_eq!(found, 1);
     assert_eq!(
-        closure_count(mean, sd, 141, 21_000_000, 21_000_001, 0.0, 0.0).unwrap(),
+        closure_count(Summary {
+            mean,
+            sd,
+            n: 141,
+            scale_min: 21_000_000,
+            scale_max: 21_000_001,
+            rounding_error_mean: 0.0,
+            rounding_error_sd: 0.0
+        })
+        .unwrap(),
         1
     );
 }
@@ -1275,7 +1737,16 @@ fn a_bound_hit_exactly_at_a_large_n_is_found() {
     // SD bound `n·(n−1)·sd²` is about 1.5e11, where f64 error passed the
     // fixed 1e-6 slack and the bound rounded one unit past the sample.
     assert_eq!(
-        closure_count(0.18711, 0.39, 1_000_000, 0, 1, 0.0, 0.0).unwrap(),
+        closure_count(Summary {
+            mean: 0.18711,
+            sd: 0.39,
+            n: 1_000_000,
+            scale_min: 0,
+            scale_max: 1,
+            rounding_error_mean: 0.0,
+            rounding_error_sd: 0.0
+        })
+        .unwrap(),
         1
     );
 }
@@ -1288,13 +1759,15 @@ fn sprite_rejects_a_scale_too_wide_for_the_grid() {
     // in hundredths as an i32. This used to panic building the grid. The
     // scale is narrow so that the grid-width cap cannot reject it first.
     let result = sprite_parallel::<f64, i64>(
-        21_500_002.0,
-        1.0,
-        4,
-        21_500_000,
-        21_500_004,
-        0.05,
-        0.05,
+        Summary {
+            mean: 21_500_002.0,
+            sd: 1.0,
+            n: 4,
+            scale_min: 21_500_000,
+            scale_max: 21_500_004,
+            rounding_error_mean: 0.05,
+            rounding_error_sd: 0.05,
+        },
         1,
         None,
         RestrictionsOption::Null,
@@ -1307,13 +1780,15 @@ fn sprite_rejects_a_scale_too_wide_for_the_grid() {
     // Near the limit at 100 items, the sum of squares would overflow an i64.
     // Release builds wrapped and returned no samples.
     let result = sprite_parallel::<f64, i32>(
-        21_000_000.5,
-        0.5,
-        4,
-        21_000_000,
-        21_000_001,
-        0.05,
-        0.05,
+        Summary {
+            mean: 21_000_000.5,
+            sd: 0.5,
+            n: 4,
+            scale_min: 21_000_000,
+            scale_max: 21_000_001,
+            rounding_error_mean: 0.05,
+            rounding_error_sd: 0.05,
+        },
         100,
         None,
         RestrictionsOption::Null,
@@ -1331,13 +1806,15 @@ fn sprite_samples_far_from_zero_match_their_sd() {
     // With values near 1e7, `n·Σx² − (Σx)²` in f64 lost its low digits, and
     // about half the samples returned missed the SD tolerance.
     let results = sprite_parallel::<f64, i64>(
-        1e7 + 2.5,
-        1.5,
-        200,
-        10_000_000,
-        10_000_005,
-        0.005,
-        0.005,
+        Summary {
+            mean: 1e7 + 2.5,
+            sd: 1.5,
+            n: 200,
+            scale_min: 10_000_000,
+            scale_max: 10_000_005,
+            rounding_error_mean: 0.005,
+            rounding_error_sd: 0.005,
+        },
         1,
         None,
         RestrictionsOption::Null,
@@ -1372,13 +1849,15 @@ fn sprite_rejects_an_infinite_sd_or_tolerance() {
     let inf = f64::INFINITY;
     for (sd, re_mean, re_sd) in [(inf, 0.05, 0.05), (1.3, inf, 0.05), (1.3, 0.05, inf)] {
         let result = sprite_parallel::<f64, i32>(
-            2.2,
-            sd,
-            20,
-            1,
-            5,
-            re_mean,
-            re_sd,
+            Summary {
+                mean: 2.2,
+                sd,
+                n: 20,
+                scale_min: 1,
+                scale_max: 5,
+                rounding_error_mean: re_mean,
+                rounding_error_sd: re_sd,
+            },
             1,
             None,
             RestrictionsOption::Null,
@@ -1402,13 +1881,15 @@ fn sprite_rejects_huge_restriction_counts_without_building_them() {
     // overflow, and an exact count of 2^40 asked for about 4 TB.
     let run = |exact: Option<usize>, minimum: Option<usize>| {
         sprite_parallel::<f64, i32>(
-            3.0,
-            1.0,
-            20,
-            1,
-            5,
-            0.05,
-            0.05,
+            Summary {
+                mean: 3.0,
+                sd: 1.0,
+                n: 20,
+                scale_min: 1,
+                scale_max: 5,
+                rounding_error_mean: 0.05,
+                rounding_error_sd: 0.05,
+            },
             1,
             exact.map(|c| [(300, c)].into_iter().collect()),
             minimum.map_or(RestrictionsOption::Null, |c| {
@@ -1424,13 +1905,15 @@ fn sprite_rejects_huge_restriction_counts_without_building_them() {
     }
     // Counts whose sum overflows a usize.
     let both = sprite_parallel::<f64, i32>(
-        3.0,
-        1.0,
-        20,
-        1,
-        5,
-        0.05,
-        0.05,
+        Summary {
+            mean: 3.0,
+            sd: 1.0,
+            n: 20,
+            scale_min: 1,
+            scale_max: 5,
+            rounding_error_mean: 0.05,
+            rounding_error_sd: 0.05,
+        },
         1,
         Some([(300, usize::MAX)].into_iter().collect()),
         RestrictionsOption::new(RestrictionsMinimum::new([(100, 2)].into_iter().collect())),
@@ -1451,13 +1934,15 @@ fn sprite_rejects_a_grid_too_wide_to_store() {
     // shape statistics over 100,000 grid values.
     let run = |scale_max: i32, items: u32| {
         sprite_parallel::<f64, i32>(
-            scale_max as f64 / 2.0,
-            1e9,
-            2,
-            0,
-            scale_max,
-            0.05,
-            0.05,
+            Summary {
+                mean: scale_max as f64 / 2.0,
+                sd: 1e9,
+                n: 2,
+                scale_min: 0,
+                scale_max,
+                rounding_error_mean: 0.05,
+                rounding_error_sd: 0.05,
+            },
             items,
             None,
             RestrictionsOption::Null,
@@ -1490,13 +1975,15 @@ fn sprite_restriction_keys_are_the_output_grid_labels() {
     // `{103: 1}` was accepted and then reported as 102.
     let run = |key: i32| {
         sprite_parallel::<f64, i32>(
-            3.0,
-            1.0,
-            20,
-            1,
-            5,
-            0.05,
-            0.05,
+            Summary {
+                mean: 3.0,
+                sd: 1.0,
+                n: 20,
+                scale_min: 1,
+                scale_max: 5,
+                rounding_error_mean: 0.05,
+                rounding_error_sd: 0.05,
+            },
             40,
             Some([(key, 1)].into_iter().collect()),
             RestrictionsOption::Null,
@@ -1525,13 +2012,15 @@ fn sprite_gives_up_quickly_on_an_sd_too_narrow_for_its_restrictions() {
     // attempt ran first, about 6.6 s.
     let start = std::time::Instant::now();
     let results = sprite_parallel::<f64, i32>(
-        3.0,
-        0.005,
-        20_000,
-        1,
-        5,
-        0.0005,
-        0.0005,
+        Summary {
+            mean: 3.0,
+            sd: 0.005,
+            n: 20_000,
+            scale_min: 1,
+            scale_max: 5,
+            rounding_error_mean: 0.0005,
+            rounding_error_sd: 0.0005,
+        },
         1,
         None,
         RestrictionsOption::RangeObserved,
@@ -1548,18 +2037,28 @@ fn sprite_gives_up_quickly_on_an_sd_too_narrow_for_its_restrictions() {
 fn a_limited_run_that_saw_everything_is_exhaustive() {
     // `stop_after` used to mark every limited run as partial, so `can_be`
     // answered `None` even when the limit was never reached.
-    let total = closure_count(3.0, 1.2, 20, 1, 5, 0.05, 0.05).unwrap() as usize;
+    let total = closure_count(Summary {
+        mean: 3.0,
+        sd: 1.2,
+        n: 20,
+        scale_min: 1,
+        scale_max: 5,
+        rounding_error_mean: 0.05,
+        rounding_error_sd: 0.05,
+    })
+    .unwrap() as usize;
     assert!(total > 0);
     for limit in [total + 1, 1_000_000] {
         let results = closure_parallel::<f64, i32>(
-            3.0,
-            1.2,
-            20,
-            1,
-            5,
-            0.05,
-            0.05,
-            1,
+            Summary {
+                mean: 3.0,
+                sd: 1.2,
+                n: 20,
+                scale_min: 1,
+                scale_max: 5,
+                rounding_error_mean: 0.05,
+                rounding_error_sd: 0.05,
+            },
             None,
             Some(limit),
             None,
@@ -1568,9 +2067,21 @@ fn a_limited_run_that_saw_everything_is_exhaustive() {
         assert_eq!(results.results.len(), total);
         assert!(results.modality_shapes.exhaustive, "stop_after = {limit}");
     }
-    let results =
-        closure_parallel::<f64, i32>(3.0, 1.2, 20, 1, 5, 0.05, 0.05, 1, None, Some(total), None)
-            .unwrap();
+    let results = closure_parallel::<f64, i32>(
+        Summary {
+            mean: 3.0,
+            sd: 1.2,
+            n: 20,
+            scale_min: 1,
+            scale_max: 5,
+            rounding_error_mean: 0.05,
+            rounding_error_sd: 0.05,
+        },
+        None,
+        Some(total),
+        None,
+    )
+    .unwrap();
     assert!(
         !results.modality_shapes.exhaustive,
         "reaching the limit proves nothing"
@@ -1584,22 +2095,36 @@ fn no_shape_is_claimed_when_no_sample_exists() {
     // with no shape to infer. On two values every histogram is single-peaked,
     // so the flag was plainly wrong there.
     for (mean, sd, n, hi) in [(1.5, 0.6, 10, 2), (3.0, 5.0, 100, 5), (1.3, 0.96, 10, 5)] {
-        let closure =
-            closure_parallel::<f64, i32>(mean, sd, n, 1, hi, 0.005, 0.005, 1, None, None, None)
-                .unwrap();
+        let closure = closure_parallel::<f64, i32>(
+            Summary {
+                mean,
+                sd,
+                n,
+                scale_min: 1,
+                scale_max: hi,
+                rounding_error_mean: 0.005,
+                rounding_error_sd: 0.005,
+            },
+            None,
+            None,
+            None,
+        )
+        .unwrap();
         assert!(closure.results.is_empty());
         assert!(
             !closure.metrics_horns.beyond_single_peak,
             "{mean} {sd} {n} 1..={hi}"
         );
         let sprite = closure_core::sprite_parallel::<f64, i32>(
-            mean,
-            sd,
-            n,
-            1,
-            hi,
-            0.005,
-            0.005,
+            Summary {
+                mean,
+                sd,
+                n,
+                scale_min: 1,
+                scale_max: hi,
+                rounding_error_mean: 0.005,
+                rounding_error_sd: 0.005,
+            },
             1,
             None,
             closure_core::RestrictionsOption::Null,
@@ -1617,8 +2142,21 @@ fn no_shape_is_claimed_when_no_sample_exists() {
     // Consistent statistics past the line at the mean are still flagged:
     // mean 1.5 is far from the middle, where the mean-free line would not
     // flag them.
-    let r = closure_parallel::<f64, i32>(1.5, 1.2, 50, 1, 5, 0.005, 0.005, 1, None, None, None)
-        .unwrap();
+    let r = closure_parallel::<f64, i32>(
+        Summary {
+            mean: 1.5,
+            sd: 1.2,
+            n: 50,
+            scale_min: 1,
+            scale_max: 5,
+            rounding_error_mean: 0.005,
+            rounding_error_sd: 0.005,
+        },
+        None,
+        None,
+        None,
+    )
+    .unwrap();
     assert_eq!(r.results.len(), 2);
     assert!(r.metrics_horns.beyond_single_peak);
 }
@@ -1629,8 +2167,21 @@ fn a_search_just_below_the_old_recursion_cap_does_not_overflow_in_debug() {
     // builds: n = 4000 overflowed a 2 MB thread (rayon's workers, the test
     // harness's) and aborted.
     let n = 4000;
-    let results =
-        closure_parallel::<f64, i32>(0.5, 0.5, n, 0, 1, 0.5, 0.5, 1, None, Some(5), None).unwrap();
+    let results = closure_parallel::<f64, i32>(
+        Summary {
+            mean: 0.5,
+            sd: 0.5,
+            n,
+            scale_min: 0,
+            scale_max: 1,
+            rounding_error_mean: 0.5,
+            rounding_error_sd: 0.5,
+        },
+        None,
+        Some(5),
+        None,
+    )
+    .unwrap();
     assert_eq!(results.results.len(), 5);
 }
 
@@ -1639,25 +2190,38 @@ fn listing_rejects_an_n_too_large_to_hold() {
     // n near i32::MAX passed validation, and the search then asked for tens
     // of GB and aborted when the allocation failed.
     for n in [1_000_001, i32::MAX / 2] {
-        assert!(
-            closure_parallel::<f64, i32>(0.5, 0.5, n, 0, 1, 0.5, 0.5, 1, None, Some(1), None)
-                .is_err()
-        );
+        assert!(closure_parallel::<f64, i32>(
+            Summary {
+                mean: 0.5,
+                sd: 0.5,
+                n,
+                scale_min: 0,
+                scale_max: 1,
+                rounding_error_mean: 0.5,
+                rounding_error_sd: 0.5
+            },
+            None,
+            Some(1),
+            None
+        )
+        .is_err());
         // SPRITE held all n values per attempt and aborted the same way.
         assert!(closure_core::sprite_parallel::<f64, i32>(
-            0.5,
-            0.5,
-            n,
-            0,
-            1,
-            0.5,
-            0.5,
+            Summary {
+                mean: 0.5,
+                sd: 0.5,
+                n,
+                scale_min: 0,
+                scale_max: 1,
+                rounding_error_mean: 0.5,
+                rounding_error_sd: 0.5
+            },
             1,
             None,
             closure_core::RestrictionsOption::Null,
             None,
             Some(1),
-            None,
+            None
         )
         .is_err());
     }
@@ -1669,16 +2233,40 @@ fn f32_inputs_are_widened_by_their_rounding_only() {
     // rounding error on the SD, f32 accepted two samples whose SD rounds to a
     // different f32 than the input, and f64 accepted none.
     let sd = 0.49025f32;
-    let f32_found =
-        closure_parallel::<f32, i32>(0.5, sd, 3000, 0, 1, 0.5, 0.0, 1, None, None, None)
-            .unwrap()
-            .results
-            .len();
-    let f64_found =
-        closure_parallel::<f64, i32>(0.5, sd as f64, 3000, 0, 1, 0.5, 0.0, 1, None, None, None)
-            .unwrap()
-            .results
-            .len();
+    let f32_found = closure_parallel::<f32, i32>(
+        Summary {
+            mean: 0.5,
+            sd,
+            n: 3000,
+            scale_min: 0,
+            scale_max: 1,
+            rounding_error_mean: 0.5,
+            rounding_error_sd: 0.0,
+        },
+        None,
+        None,
+        None,
+    )
+    .unwrap()
+    .results
+    .len();
+    let f64_found = closure_parallel::<f64, i32>(
+        Summary {
+            mean: 0.5,
+            sd: sd as f64,
+            n: 3000,
+            scale_min: 0,
+            scale_max: 1,
+            rounding_error_mean: 0.5,
+            rounding_error_sd: 0.0,
+        },
+        None,
+        None,
+        None,
+    )
+    .unwrap()
+    .results
+    .len();
     assert_eq!(f32_found, f64_found);
 }
 
@@ -1686,18 +2274,32 @@ fn f32_inputs_are_widened_by_their_rounding_only() {
 fn sprite_accepts_a_mean_past_the_scale_within_its_rounding() {
     // SPRITE rejected 5.004 on 1..=5 as outside the scale, although ± 0.005
     // admits the sample of all 5s, which CLOSURE finds.
-    let closure =
-        closure_parallel::<f64, i32>(5.004, 0.0, 5, 1, 5, 0.005, 0.005, 1, None, None, None)
-            .unwrap();
+    let closure = closure_parallel::<f64, i32>(
+        Summary {
+            mean: 5.004,
+            sd: 0.0,
+            n: 5,
+            scale_min: 1,
+            scale_max: 5,
+            rounding_error_mean: 0.005,
+            rounding_error_sd: 0.005,
+        },
+        None,
+        None,
+        None,
+    )
+    .unwrap();
     assert_eq!(closure.results.len(), 1);
     let sprite = closure_core::sprite_parallel::<f64, i32>(
-        5.004,
-        0.0,
-        5,
-        1,
-        5,
-        0.005,
-        0.005,
+        Summary {
+            mean: 5.004,
+            sd: 0.0,
+            n: 5,
+            scale_min: 1,
+            scale_max: 5,
+            rounding_error_mean: 0.005,
+            rounding_error_sd: 0.005,
+        },
         1,
         None,
         closure_core::RestrictionsOption::Null,
@@ -1710,13 +2312,15 @@ fn sprite_accepts_a_mean_past_the_scale_within_its_rounding() {
     // Past the rounding no sample exists, which SPRITE proves, as CLOSURE
     // finds none.
     let beyond = closure_core::sprite_parallel::<f64, i32>(
-        5.006,
-        0.0,
-        5,
-        1,
-        5,
-        0.005,
-        0.005,
+        Summary {
+            mean: 5.006,
+            sd: 0.0,
+            n: 5,
+            scale_min: 1,
+            scale_max: 5,
+            rounding_error_mean: 0.005,
+            rounding_error_sd: 0.005,
+        },
         1,
         None,
         closure_core::RestrictionsOption::Null,
@@ -1735,13 +2339,15 @@ fn sprite_finds_samples_near_the_widest_sd() {
     // The last useful move here can be one of about `2 n²`; giving up after
     // a few fruitless random shifts found none of the 23 samples.
     let results = sprite_parallel::<f64, i32>(
-        3.0,
-        2.0,
-        1000,
-        1,
-        5,
-        0.005,
-        0.001,
+        Summary {
+            mean: 3.0,
+            sd: 2.0,
+            n: 1000,
+            scale_min: 1,
+            scale_max: 5,
+            rounding_error_mean: 0.005,
+            rounding_error_sd: 0.001,
+        },
         1,
         None,
         RestrictionsOption::Null,
@@ -1760,13 +2366,15 @@ fn sprite_finds_the_one_sample_of_a_narrow_sd() {
     // Attempts bounced across the SD band until the loop limit, and finding
     // this one sample took minutes.
     let results = sprite_parallel::<f64, i32>(
-        3.0,
-        0.08,
-        300,
-        1,
-        5,
-        0.005,
-        0.005,
+        Summary {
+            mean: 3.0,
+            sd: 0.08,
+            n: 300,
+            scale_min: 1,
+            scale_max: 5,
+            rounding_error_mean: 0.005,
+            rounding_error_sd: 0.005,
+        },
         1,
         None,
         RestrictionsOption::Null,
@@ -1785,13 +2393,15 @@ fn sprite_restricts_no_values_by_default() {
     // The default used to require a 1 and a 5 in every sample, so SPRITE
     // found nothing where the only sample is ten 3s.
     let results = sprite_parallel::<f64, i32>(
-        3.0,
-        0.0,
-        10,
-        1,
-        5,
-        0.05,
-        0.05,
+        Summary {
+            mean: 3.0,
+            sd: 0.0,
+            n: 10,
+            scale_min: 1,
+            scale_max: 5,
+            rounding_error_mean: 0.05,
+            rounding_error_sd: 0.05,
+        },
         1,
         None,
         RestrictionsOption::default(),
@@ -1809,13 +2419,15 @@ fn sprite_and_closure_treat_inputs_that_fit_no_sample_alike() {
 
     let sprite = |mean: f64, sd: f64| {
         sprite_parallel::<f64, i32>(
-            mean,
-            sd,
-            10,
-            1,
-            5,
-            0.05,
-            0.05,
+            Summary {
+                mean,
+                sd,
+                n: 10,
+                scale_min: 1,
+                scale_max: 5,
+                rounding_error_mean: 0.05,
+                rounding_error_sd: 0.05,
+            },
             1,
             None,
             RestrictionsOption::Null,
@@ -1825,7 +2437,20 @@ fn sprite_and_closure_treat_inputs_that_fit_no_sample_alike() {
         )
     };
     let closure = |mean: f64, sd: f64| {
-        closure_parallel::<f64, i32>(mean, sd, 10, 1, 5, 0.05, 0.05, 1, None, None, None)
+        closure_parallel::<f64, i32>(
+            Summary {
+                mean,
+                sd,
+                n: 10,
+                scale_min: 1,
+                scale_max: 5,
+                rounding_error_mean: 0.05,
+                rounding_error_sd: 0.05,
+            },
+            None,
+            None,
+            None,
+        )
     };
 
     // A mean beyond the scale and an SD no sample reaches are findings about

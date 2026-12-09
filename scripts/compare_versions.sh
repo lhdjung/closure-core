@@ -6,9 +6,11 @@
 #
 # Both revisions are measured with the benchmark source from the *working copy*,
 # so an older revision only has to be API-compatible with today's harness, not
-# to contain the benchmark itself. Before 490a6c3 the entry points took no
-# trailing `prominence` argument; for such revisions the lines of
-# examples/benchmark_baseline.rs ending in `// prominence` are dropped.
+# to contain the benchmark itself. Revisions from before the entry points took
+# a `Summary` get the last benchmark written for the positional API instead.
+# Before 490a6c3 the entry points also took no trailing `prominence`
+# argument; for such revisions the lines of that benchmark ending in
+# `// prominence` are dropped.
 set -euo pipefail
 
 old=${1:?usage: $0 <old_ref> [<new_ref>]}
@@ -22,8 +24,12 @@ run() { # <ref> <outfile>
     git -C "$repo" worktree add --detach --force "$tmp/wt" "$1" >/dev/null
     rm -rf "$tmp/wt/examples"
     cp -R "$repo/examples" "$tmp/wt/examples"
+    bench="$tmp/wt/examples/benchmark_baseline.rs"
+    if ! grep -rq 'pub struct Summary<' "$tmp/wt/src"; then
+        summary_commit=$(git -C "$repo" log --format=%H --reverse -S'pub struct Summary<' -- src | head -1)
+        git -C "$repo" show "$summary_commit^:examples/benchmark_baseline.rs" >"$bench"
+    fi
     if ! grep -rq 'prominence: Option<ProminenceThresholds>' "$tmp/wt/src"; then
-        bench="$tmp/wt/examples/benchmark_baseline.rs"
         grep -v '// prominence$' "$bench" >"$bench.tmp"
         mv "$bench.tmp" "$bench"
     fi

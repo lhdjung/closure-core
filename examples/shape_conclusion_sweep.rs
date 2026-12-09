@@ -2,6 +2,7 @@
 //! The numbers behind `protocols/when-closure-is-useful.md`.
 //!
 //! Run: cargo run --release --example shape_conclusion_sweep
+use closure_core::Summary;
 
 fn main() {
     let r = 0.005; // rounding error of a two-decimal mean and SD
@@ -12,7 +13,18 @@ fn main() {
             for sd_x10 in 3..=26 {
                 let (mean, sd) = (mean_x10 as f64 / 10.0, sd_x10 as f64 / 10.0);
                 let res = closure_core::closure_parallel::<f64, i32>(
-                    mean, sd, n, 1, hi, r, r, 1, None, None, None,
+                    Summary {
+                        mean,
+                        sd,
+                        n,
+                        scale_min: 1,
+                        scale_max: hi,
+                        rounding_error_mean: r,
+                        rounding_error_sd: r,
+                    },
+                    None,
+                    None,
+                    None,
                 )
                 .unwrap();
                 if res.results.is_empty() {
