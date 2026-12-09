@@ -2134,7 +2134,7 @@ fn closure_seeds(ctx: &ClosureSearchContext) -> Vec<Seed> {
         if !seed_walk(ctx, distinct, 0, 0, 0, 0, &mut Vec::new(), &mut seeds) {
             break;
         }
-        let settled = seeds.len() == best.len();
+        let settled = seeds == best;
         best = seeds;
         if settled {
             // No seed grew, so every one is already a whole sample.
