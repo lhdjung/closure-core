@@ -1,7 +1,7 @@
 ---
 title: "What the horns index can and cannot say about shape"
 subtitle: 'The unimodal ceiling, the $\frac{4}{9}$ limit, and the numbers behind closure-core''s shape verdicts'
-date: 2026-11-24
+date: 2026-12-09
 format:
   html:
     toc: true
