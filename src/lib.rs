@@ -3041,27 +3041,28 @@ where
     // Progress is reported against the exact number of samples, counted up
     // front. Seeds differ wildly in how many samples they hold, so counting
     // seeds raced to ~95% while most of the work was still ahead. The DP
-    // counter is cheap next to the enumeration: about 0.3 s for n = 120
-    // (24 million samples) and 5 s for n = 200 (476 million).
-    let expected_total = if config.show_progress {
-        let to_f64 = |x: T| x.to_f64().unwrap_or(f64::NAN);
-        let to_i32 = |x: U| x.to_i32().unwrap_or(i32::MAX);
-        closure_count(
-            to_f64(mean),
-            to_f64(sd),
-            to_i32(n),
-            to_i32(scale_min),
-            to_i32(scale_max),
-            to_f64(rounding_error_mean),
-            to_f64(rounding_error_sd),
-        )
-        .ok()
-        .map(|c| {
-            let c = usize::try_from(c).unwrap_or(usize::MAX);
-            stop_after.map_or(c, |limit| c.min(limit))
-        })
-    } else {
-        None
+    // counter is cheap next to a full enumeration (about 0.3 s for n = 120,
+    // 24 million samples), but not next to a short one: at n = 400 on 1..=7
+    // it took 83 s. With `stop_after`, the limit is the total instead, so
+    // progress may end below 100% if fewer samples exist.
+    let expected_total = match stop_after {
+        _ if !config.show_progress => None,
+        Some(limit) => Some(limit),
+        None => {
+            let to_f64 = |x: T| x.to_f64().unwrap_or(f64::NAN);
+            let to_i32 = |x: U| x.to_i32().unwrap_or(i32::MAX);
+            closure_count(
+                to_f64(mean),
+                to_f64(sd),
+                to_i32(n),
+                to_i32(scale_min),
+                to_i32(scale_max),
+                to_f64(rounding_error_mean),
+                to_f64(rounding_error_sd),
+            )
+            .ok()
+            .map(|c| usize::try_from(c).unwrap_or(usize::MAX))
+        }
     };
 
     // The value grid every result in this run is indexed on.
